@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -12,23 +11,12 @@ permissions:
 
 jobs:
   ci:
-    name: Test · Build · Determinism Gate
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: L1 — full test suite (unit + integration + golden values)
-        run: cargo test --workspace --locked
-
-      - name: L2 — release build
-        run: cargo build --release --locked
-
-      - name: L3 — release smoke / determinism gate (GH-01/GH-04 + verify)
-        run: bash scripts/release_smoke.sh ./target/release/vloom
+      - name: Test, build and determinism gate
+        run: |
+          cargo test --workspace --locked
+          cargo build --release --locked
+          bash scripts/release_smoke.sh ./target/release/vloom
