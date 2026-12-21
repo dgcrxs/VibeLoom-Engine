@@ -483,37 +483,53 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vibeloom-abi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "vibeloom-world",
 ]
 
 [[package]]
 name = "vibeloom-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "postcard",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
  "vibeloom-eval",
+ "vibeloom-game",
  "vibeloom-world",
 ]
 
 [[package]]
 name = "vibeloom-eval"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "postcard",
  "serde",
  "sha2",
  "thiserror 1.0.69",
+ "vibeloom-game",
+ "vibeloom-geom",
  "vibeloom-world",
 ]
 
 [[package]]
+name = "vibeloom-game"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "vibeloom-geom",
+ "vibeloom-world",
+]
+
+[[package]]
+name = "vibeloom-geom"
+version = "0.2.0"
+
+[[package]]
 name = "vibeloom-world"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "postcard",
  "serde",
@@ -524,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "vloom"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",

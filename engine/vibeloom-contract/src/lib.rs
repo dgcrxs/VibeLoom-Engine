@@ -1,22 +1,29 @@
-//! vibeloom-contract：四面窄契约（命令/查询/验证/快照回放）+ 命令预算。
+//! vibeloom-contract：四面窄契约（命令/查询/验证/快照回放）+ 语义查询面 + 命令预算。
 //! CLI 一命令 = 一契约调用（docs/26）。
 pub mod budget;
 pub mod command;
 pub mod query;
+pub mod semantic;
 pub mod snapshot_api;
 pub mod validation;
 
 pub use budget::{Budget, BudgetPolicy, BUDGET_MAX_COMMANDS, BUDGET_MAX_COST};
 pub use command::{CmdReceipt, CommandApi};
 pub use query::{AuditReport, AuditTarget, GraphFormat, GraphView, NodeView, QueryApi, StateSlice, ValueView};
+pub use semantic::{ActorState, ReachReport, SemanticApi};
 pub use snapshot_api::{parse_node_type, ReplayCommand, ReplayReceipt, RestoreReceipt, SnapshotApi, SnapshotReceipt};
-pub use validation::{ValidationApi, ValidationResult, Validator};
+pub use validation::{
+    ValidationApi, ValidationResult, Validator, RULES, RULES_P2, RULES_V01,
+};
 
 use std::path::Path;
 use vibeloom_world::{
     CmdId, Event, EventType, EventLog, LeU64, LogicalHash, NodeId, SnapshotId, SnapshotStore,
     ValidateResult, VlimoError, World,
 };
+
+/// 新世界默认 `schema_version`（docs/40 §6：1 → 2 属已登记口径变更）。
+pub const DEFAULT_SCHEMA_VERSION: u32 = 2;
 
 /// 契约对象：持有 World 主权状态 + 因果事件日志 + 快照存储 + 预算。
 pub struct Contract {
@@ -40,7 +47,8 @@ impl Contract {
         let world = if store.world_bin().exists() {
             store.load_world()?
         } else {
-            let mut w = World::new(1, seed);
+            // 未初始化目录的隐式内存 World 按 schema_version = 2 构造（docs/42 §4.1），不落盘
+            let mut w = World::new(DEFAULT_SCHEMA_VERSION, seed);
             w.rng.state = LeU64::new(seed);
             w.recompute_hash();
             w
@@ -59,13 +67,28 @@ impl Contract {
         Ok(Self { world, events, store, budget, no_persist: false })
     }
 
-    /// init：不得覆盖已存在 World（无 --force）。
+    /// init：不得覆盖已存在 World（无 --force）。默认写入 `schema_version = 2`（docs/40 §6）。
     pub fn init(root: impl Into<std::path::PathBuf>, seed: u64) -> Result<Self, VlimoError> {
+        Self::init_with_schema_version(root, seed, DEFAULT_SCHEMA_VERSION)
+    }
+
+    /// init（显式版本）：`schema_version ∈ {1,2}`，其余 → `ERR_SCHEMA_INVALID` 且不创建目录。
+    pub fn init_with_schema_version(
+        root: impl Into<std::path::PathBuf>,
+        seed: u64,
+        schema_version: u32,
+    ) -> Result<Self, VlimoError> {
+        if !vibeloom_world::SCHEMA_VERSION_SUPPORTED.contains(&schema_version) {
+            return Err(VlimoError::SchemaInvalid);
+        }
         let root: std::path::PathBuf = root.into();
         if root.join(".vibeloom").join("world.bin").exists() {
             return Err(VlimoError::SchemaInvalid);
         }
-        let c = Self::open(root, seed, None, None)?;
+        let mut c = Self::open(root, seed, None, None)?;
+        c.world = World::new(schema_version, seed);
+        c.world.rng.state = LeU64::new(seed);
+        c.world.recompute_hash();
         c.store.persist_world(&c.world)?;
         Ok(c)
     }

@@ -168,6 +168,15 @@ impl SnapshotStore {
         if payload.snapshot_id != *sid {
             return Err(VlimoError::RestoreFail);
         }
+        // P2 跨版本设卡（docs/42 §4.2-4 / R-P2-15）：payload 版本必须 == 当前 World 版本且 ∈{1,2}；
+        // 先校验、后 from_payload/落盘/替换 —— 失败时原 world.bin 与内存 World 字节均不变。
+        if payload.schema_version != world.schema_version {
+            return Err(VlimoError::SchemaVersionUnsupported);
+        }
+        crate::world::check_schema_version(
+            payload.schema_version.value(),
+            payload.graph.nodes.values().map(|n| n.kind),
+        )?;
         let temp_world = World::from_payload(&payload)?; // 内部重算 hash，不符 → HASH_MISMATCH
         // 全部校验通过后才落 world.bin 并整体替换内存 World
         self.persist_world(&temp_world)?;

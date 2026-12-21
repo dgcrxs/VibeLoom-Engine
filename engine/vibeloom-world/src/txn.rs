@@ -7,26 +7,22 @@ use crate::world::World;
 use std::collections::BTreeSet;
 
 /// 校验命令语义（入队前与 tick 提交时二次校验共用）。
+/// P2 追加两处：① `schema_version` 准入（disc 5..8 仅 sv==2）；② 参数键集合闭合 + 单键约束。
 pub fn validate_command(world: &World, payload: &CommandPayload) -> Result<(), VlimoError> {
     match payload {
         CommandPayload::NodeAdd { kind, params } => {
-            let expected = kind.expected_params();
-            if params.len() != expected.len()
-                || !expected.iter().all(|p| params.contains_key(&CanonStr::new(p)))
-            {
-                return Err(VlimoError::ParamType);
+            // 版本准入：P2 节点仅允许在 schema_version == 2 的 World 入队（docs/42 §4.2-3）
+            if kind.is_p2() && world.schema_version.value() != 2 {
+                return Err(VlimoError::SchemaVersionUnsupported);
             }
-            Ok(())
+            NodeType::validate_params(*kind, params)
         }
         CommandPayload::NodeRemove { node_id } => {
             if world.nodes.contains_key(node_id) { Ok(()) } else { Err(VlimoError::NodeNotFound) }
         }
-        CommandPayload::SetParam { node_id, key, .. } => {
+        CommandPayload::SetParam { node_id, key, value } => {
             let node = world.nodes.get(node_id).ok_or(VlimoError::NodeNotFound)?;
-            if !node.kind.expected_params().contains(&key.as_str()) {
-                return Err(VlimoError::ParamType);
-            }
-            Ok(())
+            NodeType::validate_param_value(node.kind, key.as_str(), *value)
         }
         CommandPayload::Link { from_node, from_port, to_node, to_port } => {
             if !world.nodes.contains_key(from_node) {

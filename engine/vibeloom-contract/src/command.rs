@@ -2,7 +2,7 @@
 use crate::budget::BudgetPolicy;
 use crate::{make_event, Contract};
 use std::collections::BTreeSet;
-use vibeloom_eval::{eval_incremental, EvalReceipt, StepReceipt, MAX_TICKS, TICK_COST};
+use vibeloom_eval::{EvalReceipt, StepReceipt, MAX_TICKS, TICK_COST};
 use vibeloom_world::{
     txn, CmdId, Command, CommandPayload, CommandStatus, EventType, LeU32, LeU64, LogicalHash,
     NodeId, ValidateResult, VlimoError,
@@ -137,7 +137,9 @@ impl Contract {
         Ok(r)
     }
 
-    /// SIM 固定 tick 推进：每 tick 应用 pending + tick++ + 增量求值 + 哈希 + 事件。
+    /// SIM 固定 tick 推进（唯一实现收敛到 `vibeloom_eval::tick_once`，docs/41 §4.3）：
+    /// 每 tick 应用 pending → 规则步进 → tick++ → 增量求值 → 哈希，任一步 Err 整 tick 零变更
+    /// （pending 保留、无事件）；事件顺序与 v0.1 完全一致（`TXN_APPLIED` 先、`TICK_HASH` 后）。
     pub fn step(&mut self, ticks: LeU32) -> Result<StepReceipt, VlimoError> {
         let n = ticks.value();
         if n == 0 || n > MAX_TICKS {
@@ -149,29 +151,27 @@ impl Contract {
         self.budget.check(&self.world, step_cost)?;
         let mut per_tick_hash: Vec<LogicalHash> = Vec::with_capacity(n as usize);
         for _ in 0..n {
-            let before = self.world.hash();
-            let applied = txn::apply_pending(&mut self.world)?;
-            let cmd_ids: Vec<CmdId> = applied.iter().map(|(c, _)| c.clone()).collect();
-            let affected: Vec<NodeId> = applied
+            let frame = vibeloom_eval::tick_once(&mut self.world)?;
+            let cmd_ids: Vec<CmdId> = frame.applied.iter().map(|(c, _)| c.clone()).collect();
+            let affected: Vec<NodeId> = frame
+                .applied
                 .iter()
                 .flat_map(|(_, a)| a.iter().cloned())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            self.world.tick = LeU64::new(self.world.tick.value() + 1);
-            let _ = eval_incremental(&mut self.world, if affected.is_empty() { None } else { Some(&affected) })?;
-            let after = self.world.hash();
-            if !applied.is_empty() {
+            let tick = self.world.tick.value();
+            if !frame.applied.is_empty() {
                 self.record_event(make_event(
-                    EventType::TxnApplied, self.world.tick.value(),
-                    cmd_ids, affected, ValidateResult::Pass, before, after, None,
+                    EventType::TxnApplied, tick,
+                    cmd_ids, affected, ValidateResult::Pass, frame.before, frame.after, None,
                 ))?;
             }
             self.record_event(make_event(
-                EventType::TickHash, self.world.tick.value(),
-                vec![], vec![], ValidateResult::Pass, before, after, None,
+                EventType::TickHash, tick,
+                vec![], vec![], ValidateResult::Pass, frame.before, frame.after, None,
             ))?;
-            per_tick_hash.push(after);
+            per_tick_hash.push(frame.after);
         }
         self.persist()?;
         Ok(StepReceipt {
@@ -210,7 +210,8 @@ mod tests {
     #[test]
     fn br02_pending_then_applied() {
         let root = tmp_root("br02");
-        let mut c = Contract::init(&root, 0).unwrap();
+        // BR-02/GH-04 口径：v0.1 世界（sv=1）
+        let mut c = Contract::init_with_schema_version(&root, 0, 1).unwrap();
         let h0 = c.world.hash();
         let r = c.submit(add_const_cmd("c1", 5)).unwrap();
         assert_eq!(r.status, CommandStatus::Pending);

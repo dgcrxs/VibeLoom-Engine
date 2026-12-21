@@ -141,7 +141,7 @@ macro_rules! code_enum {
     };
 }
 
-code_enum!(NodeType { Const = 0, Add = 1, Sub = 2, Mul = 3, Neg = 4 });
+code_enum!(NodeType { Const = 0, Add = 1, Sub = 2, Mul = 3, Neg = 4, Box = 5, Actor = 6, MoveRule = 7, Goal = 8 });
 code_enum!(EvalMode { Edit = 0, Sim = 1, Render = 2 });
 code_enum!(CommandKind { NodeAdd = 0, NodeRemove = 1, SetParam = 2, Link = 3, Unlink = 4, Step = 5 });
 code_enum!(CommandStatus { Pending = 0, Applied = 1, Rejected = 2, BudgetQueued = 3 });
@@ -157,20 +157,139 @@ impl Default for CommandStatus { fn default() -> Self { Self::Pending } }
 impl Default for ValidateResult { fn default() -> Self { Self::Pass } }
 
 impl NodeType {
-    /// 节点参数签名：Const 需 value:i64，其余无参数
-    pub fn expected_params(self) -> &'static [&'static str] {
+    /// CLI `--type` / JSON `kind` 名称（docs/42 §2.1, A-42-01）。
+    /// 0..4 与 v0.1 `as_str().to_lowercase()` 逐字符一致；`MoveRule` 为 `"move"`（**不得** `"moverule"`）。
+    pub fn code_name(self) -> &'static str {
         match self {
-            Self::Const => &["value"],
-            _ => &[],
+            Self::Const => "const",
+            Self::Add => "add",
+            Self::Sub => "sub",
+            Self::Mul => "mul",
+            Self::Neg => "neg",
+            Self::Box => "box",
+            Self::Actor => "actor",
+            Self::MoveRule => "move",
+            Self::Goal => "goal",
         }
     }
+
+    /// 按 `code_name` 大小写不敏感解析（未命中 → `ERR_NODE_TYPE_UNKNOWN`）。
+    pub fn from_code_name(s: &str) -> Result<Self, VlimoError> {
+        let low = s.to_ascii_lowercase();
+        for k in [
+            Self::Const,
+            Self::Add,
+            Self::Sub,
+            Self::Mul,
+            Self::Neg,
+            Self::Box,
+            Self::Actor,
+            Self::MoveRule,
+            Self::Goal,
+        ] {
+            if k.code_name() == low {
+                return Ok(k);
+            }
+        }
+        Err(VlimoError::NodeTypeUnknown)
+    }
+
+    /// P2 追加的节点类型（disc 5..8）：仅允许在 `schema_version == 2` 的 World 入队。
+    pub fn is_p2(self) -> bool {
+        matches!(self, Self::Box | Self::Actor | Self::MoveRule | Self::Goal)
+    }
+
+    /// 节点参数精确键集合（docs/42 §3.1，全必填、无默认值、`LeI64`）。
+    /// 语义序不等于编码序：`params` 为 `BTreeMap`，编码序按 UTF-8 字节序（docs/45 C-01）。
+    pub fn param_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Const => &["value"],
+            Self::Add | Self::Sub | Self::Mul | Self::Neg => &[],
+            Self::Box => &["x", "y", "z", "sx", "sy", "sz"],
+            Self::Actor => &["radius", "height", "x", "y", "z"],
+            Self::MoveRule => &["dx", "dy", "step_max", "fall_dz"],
+            Self::Goal => &["x", "y", "z", "sx", "sy", "sz", "horizon"],
+        }
+    }
+
+    /// 参数键集合闭合 + 单键值约束校验（`node add` / `set-param` / tick 二次校验共用）。
+    /// 缺键/多键/越界一律 `ERR_PARAM_TYPE`（状态零变更）。
+    pub fn validate_params(
+        kind: NodeType,
+        params: &BTreeMap<ParamName, LeI64>,
+    ) -> Result<(), VlimoError> {
+        let names = kind.param_names();
+        if params.len() != names.len()
+            || !names.iter().all(|k| params.contains_key(&CanonStr::new(k)))
+        {
+            return Err(VlimoError::ParamType);
+        }
+        for (k, v) in params {
+            Self::validate_param_value(kind, k.as_str(), *v)?;
+        }
+        Ok(())
+    }
+
+    /// 单键校验：键必须属于该类型参数集合，且值满足约束（全部约束均为单键独立判定）。
+    pub fn validate_param_value(kind: NodeType, key: &str, value: LeI64) -> Result<(), VlimoError> {
+        if !kind.param_names().contains(&key) {
+            return Err(VlimoError::ParamType);
+        }
+        let v = value.value();
+        match (kind, key) {
+            // Box：sx/sy/sz > 0
+            (NodeType::Box, "sx") | (NodeType::Box, "sy") | (NodeType::Box, "sz") => {
+                if v <= 0 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // Actor：radius/height > 0
+            (NodeType::Actor, "radius") | (NodeType::Actor, "height") => {
+                if v <= 0 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // MoveRule：step_max >= 0, fall_dz >= 0
+            (NodeType::MoveRule, "step_max") | (NodeType::MoveRule, "fall_dz") => {
+                if v < 0 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // Goal：sx/sy/sz > 0，1 <= horizon <= 60
+            (NodeType::Goal, "sx") | (NodeType::Goal, "sy") | (NodeType::Goal, "sz") => {
+                if v <= 0 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Goal, "horizon") => {
+                if !(1..=60).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub fn input_ports(self) -> &'static [&'static str] {
         match self {
             Self::Const => &[],
             Self::Add | Self::Sub | Self::Mul => &["a", "b"],
             Self::Neg => &["a"],
+            Self::Box | Self::Actor | Self::Goal => &[],
+            Self::MoveRule => &["actor"],
         }
     }
+}
+
+/// 状态写入指令（唯一位置写入口 `world::apply_actor_moves` 的入参）。
+/// 定义在状态主权 crate：领域 crate（`vibeloom-game`）只产出它，不自行写 World。
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ActorMove {
+    pub node_id: NodeId,
+    pub x: i64,
+    pub y: i64,
+    pub z: i64,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]

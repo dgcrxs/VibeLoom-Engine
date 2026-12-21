@@ -120,7 +120,7 @@ impl QueryApi for Contract {
             let mut s = String::from("digraph vibeloom {\n");
             for n in &nodes {
                 s.push_str(&format!("  \"{}\" [label=\"{}:{}\"];\n",
-                    n.node_id.as_str(), n.node_id.as_str(), n.kind.as_str().to_lowercase()));
+                    n.node_id.as_str(), n.node_id.as_str(), n.kind.code_name()));
             }
             for e in &links {
                 s.push_str(&format!("  \"{}\" -> \"{}\" [label=\"{}->{}\"];\n",
@@ -195,7 +195,8 @@ mod tests {
     fn read_only_queries_do_not_change_hash() {
         let root = std::env::temp_dir().join(format!("vloom_q_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let c = Contract::init(&root, 0).unwrap();
+        // v0.1 黄金值口径（GH-01/GH-04）以 sv=1 复现；默认 init 已改 sv=2（docs/44 §七-1）
+        let c = Contract::init_with_schema_version(&root, 0, 1).unwrap();
         let h = c.hash();
         assert_eq!(h.to_hex(), "0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1");
         assert!(c.node_list(None).is_empty());

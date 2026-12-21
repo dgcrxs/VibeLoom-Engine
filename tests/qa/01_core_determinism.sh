@@ -12,12 +12,18 @@ no(){ echo "  [FAIL] $1"; FAIL=$((FAIL+1)); }
 eq(){ if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (expect=$2 actual=$3)"; fi; }
 hash_files(){ for f in "$1/.vibeloom/world.bin" "$1/.vibeloom/events.log"; do if [ -f "$f" ]; then sha256sum "$f"; else echo "NONE $f"; fi; done; }
 
-echo "########## 01 黄金值独立 CLI 复现 ##########"
+echo "########## 01 黄金值独立 CLI 复现（v0.1 口径：--schema-version 1） ##########"
+# 口径变更（docs/40 §6 / docs/44 §七-1）：init 默认 schema_version 1 → 2。
+# GH-01/GH-04 属 v0.1（sv=1）黄金值，回归时显式指定 --schema-version 1。
 D="$BASE/gh"; mkdir -p "$D"
 GH01=0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1
+GH02=0x19e525c1f2bcf1df50ab4a4af40180b0609e97465215af2a38b46bda77a3b984
 GH04=0xfc4f7d7b00553235f3a5fb2bddf69e9f045b26e6f2e3c43713f882028e921782
-H_INIT=$($V --world "$D" init | jget "d['data']['hash']")
-eq "GH-01 空 World init" "$GH01" "$H_INIT"
+H_INIT=$($V --world "$D" init --schema-version 1 | jget "d['data']['hash']")
+eq "GH-01 空 World init (sv=1)" "$GH01" "$H_INIT"
+D2="$BASE/gh2"; mkdir -p "$D2"
+H_INIT2=$($V --world "$D2" init | jget "d['data']['hash']")
+eq "GH-02 空 World init 默认 sv=2" "$GH02" "$H_INIT2"
 $V --world "$D" node add --type const --params value=5 >/dev/null
 H_STEP=$($V --world "$D" step --ticks 1 | jget "d['data']['final_hash']")
 eq "GH-04 n1=5 step1 final_hash" "$GH04" "$H_STEP"
@@ -37,9 +43,9 @@ echo "  seq_a=$SEQ_A"
 echo "  seq_b=$SEQ_B"
 eq "DH-01 两序列逐 tick 相等" "$SEQ_A" "$SEQ_B"
 
-echo "########## DH-02 replay --to-hash 匹配 ##########"
+echo "########## DH-02 replay --to-hash 匹配（GH-04 为 sv=1 口径） ##########"
 D="$BASE/dh02"; mkdir -p "$D"
-$V --world "$D" init >/dev/null
+$V --world "$D" init --schema-version 1 >/dev/null
 CP="$BASE/cmds.json"; printf '[{"kind":"node_add","type":"const","params":{"value":5}},{"kind":"step","ticks":1}]\n' > "$CP"
 RCODE=$($V --world "$D" replay --commands "$CP" --to-hash "$GH04" | jget "d['code']")
 eq "DH-02 replay to-hash GH-04" "REPLAY_MATCH" "$RCODE"
@@ -49,7 +55,7 @@ eq "DH-02 replay 后原 world 未被修改(仍空)" "$GH01" "$RHASH"
 echo "########## DH-03 同序列两次独立执行 final_hash 一致 ##########"
 for tag in a b; do
   D="$BASE/dh03_$tag"; mkdir -p "$D"
-  $V --world "$D" init >/dev/null
+  $V --world "$D" init --schema-version 1 >/dev/null
   $V --world "$D" node add --type const --params value=5 >/dev/null
   $V --world "$D" node add --type add >/dev/null
   $V --world "$D" step --ticks 1 >/dev/null
@@ -89,7 +95,7 @@ eq "DH-07 两次 init world.bin sha256 一致" "$S1" "$S2"
 
 echo "########## Bug 回归：verify/replay 前后 world.bin + events.log 字节不变 ##########"
 D="$BASE/bug"; mkdir -p "$D"
-$V --world "$D" init >/dev/null
+$V --world "$D" init --schema-version 1 >/dev/null
 BEFORE=$(hash_files "$D")
 $V --world "$D" verify --scenario save-step-restore >/dev/null
 $V --world "$D" replay --commands "$CP" --to-hash "$GH04" >/dev/null

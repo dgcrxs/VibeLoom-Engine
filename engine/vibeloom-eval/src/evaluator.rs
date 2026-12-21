@@ -3,7 +3,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use vibeloom_world::{
-    compute_logical_hash, CanonStr, LeI128, LeU32, LeU64, LogicalHash, NodeId, VlimoError, World,
+    compute_logical_hash, CanonStr, LeI128, LeU32, LeU64, LogicalHash, NodeId, NodeType, VlimoError,
+    World,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +30,8 @@ pub const TICK_COST: u32 = 2;
 
 /// 计算单节点输出（i128 中间，checked_*）。
 /// 返回 Ok(None) 表示输入端口未绑定（UNRESOLVED），不视为错误。
+/// P2 节点（disc 5..8）：Box/Actor/MoveRule 只读 params（委托 `vibeloom_game::eval`），
+/// Goal 额外只读世界内 Actor 的 `params`（无输入端口，不依赖拓扑序）。
 pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoError> {
     let node = world.nodes.get(id).ok_or(VlimoError::NodeNotFound)?;
     match node.kind {
@@ -38,6 +41,16 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
                 .get(&CanonStr::new("value"))
                 .ok_or(VlimoError::ParamType)?;
             Ok(Some(v.value() as i128))
+        }
+        vibeloom_world::NodeType::Box => {
+            Ok(Some(vibeloom_game::eval::box_output(&node.params)? as i128))
+        }
+        vibeloom_world::NodeType::Actor => {
+            Ok(Some(vibeloom_game::eval::actor_output(&node.params)? as i128))
+        }
+        vibeloom_world::NodeType::MoveRule => Ok(Some(vibeloom_game::eval::move_output() as i128)),
+        vibeloom_world::NodeType::Goal => {
+            Ok(Some(vibeloom_game::eval::goal_output(world, id)? as i128))
         }
         kind => {
             let mut vals: BTreeMap<&str, i128> = BTreeMap::new();
@@ -69,7 +82,7 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
                     a.checked_mul(b).ok_or(VlimoError::EvalError)?
                 }
                 vibeloom_world::NodeType::Neg => a.checked_neg().ok_or(VlimoError::EvalError)?,
-                vibeloom_world::NodeType::Const => unreachable!(),
+                _ => unreachable!("P2 节点与 Const 已在前置分支处理"),
             };
             // 中间 i128 用 checked_* 防 wrap；结果必须可表示为 i64（docs/28 A-EVAL：i64::MAX + 1 → EVAL_ERROR）
             let narrowed = i64::try_from(out).map_err(|_| VlimoError::EvalError)?;
@@ -79,6 +92,7 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
 }
 
 /// 派生缓存指纹（不进哈希/快照，检测未变更节点复用）。
+/// `Goal` 指纹额外并入全部 `Actor` 的 `(NodeId, params)`（docs/41 §4.2）。
 pub fn node_fingerprint(world: &World, id: &NodeId) -> LogicalHash {
     let mut h = Sha256::new();
     if let Some(n) = world.nodes.get(id) {
@@ -99,12 +113,29 @@ pub fn node_fingerprint(world: &World, id: &NodeId) -> LogicalHash {
                 }
             }
         }
+        if n.kind == NodeType::Goal && world.has_p2_nodes() {
+            for (aid, a) in &world.nodes {
+                if a.kind != NodeType::Actor {
+                    continue;
+                }
+                h.update(postcard::to_allocvec(aid).unwrap_or_default());
+                for (k, v) in &a.params {
+                    h.update(postcard::to_allocvec(k).unwrap_or_default());
+                    h.update(v.as_bytes());
+                }
+            }
+        }
     }
     LogicalHash::from_bytes(h.finalize().into())
 }
 
 /// EDIT 增量重算：从 seeds 沿下游传播脏标记，按 topo_order 重算。
 /// affected_nodes 与 world.index().dirty_set 同源（DR-02）。
+///
+/// P2 观察者规则（docs/41 §4.2 / docs/45 §七）：若世界含任一**已应用** P2 节点
+/// （单一判定源 `World::has_p2_nodes`），dirty 恒并入全部 `Actor` 与全部 `Goal`
+/// （`NodeId` 升序去重）—— Goal 无输入端口，其输出随 Actor 位置变化，无法经边传播。
+/// v0.1 纯参数化世界不触发该规则 → dirty/affected_nodes 与 v0.1 逐项一致。
 pub fn eval_incremental(
     world: &mut World,
     seeds: Option<&[NodeId]>,
@@ -116,6 +147,13 @@ pub fn eval_incremental(
         }
         _ => {
             dirty.extend(world.nodes.keys().cloned());
+        }
+    }
+    if world.has_p2_nodes() {
+        for (id, n) in &world.nodes {
+            if matches!(n.kind, NodeType::Actor | NodeType::Goal) {
+                dirty.insert(id.clone());
+            }
         }
     }
     let order = world.index().topo_order.clone();

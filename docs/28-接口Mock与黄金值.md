@@ -507,3 +507,46 @@ vloom verify --scenario save-step-restore && echo GATE_PASS
 - **验收**：§四 A-* 全部断言通过；M-01~M-12 全过；GH-01~GH-06 + GH-E1/E2 后端实测与本文一致。
 - **监控**：黄金值 diff（insta）、HASH_MISMATCH 次数、chain_hash 断裂告警、编码 panic 计数。
 - **失败处理**：黄金值不符 → 定位字段级 diff + 暂停合入；确定性违约 → 阻断合入与上线（06 §4）。
+
+---
+
+## 七、v0.2.0-P2 追加黄金值 `GH-P2-01~04`（2026-12-21 回填）
+
+> 追加说明（不改上文任何结论/数值）：P2 只追加 4 个节点判别式（`NodeType` 5~8）与 1 个错误码（17），
+> 哈希口径（`DOMAIN_SEP` / 投影 6 字段 / `NodeProjection` 3 字段 / 编码序）**零改动**，
+> 因此 `schema_version=1` 世界逐字节可比 GH-01~06、GH-E1/E2。
+
+### 7.1 生成与双端一致
+
+- 口径：§0.1 原样（`SHA256(DOMAIN_SEP ‖ schema_version:LeU32 ‖ postcard(projection))`；标量定长 LE、容器长度 postcard varint、`CanonStr` = 4B 长度 + UTF-8 裸字节）。
+- **`params` 编码序 = UTF-8 字节序**（BTreeMap 键序，docs/45 C-01）：Box `sx,sy,sz,x,y,z`；Actor `height,radius,x,y,z`；MoveRule `dx,dy,fall_dz,step_max`；Goal `horizon,sx,sy,sz,x,y,z`。
+- 独立参考脚本：`scripts/gen_gh_p2.py`（纯公式自算）；Rust 侧：`engine/vibeloom-world/tests/golden_p2.rs`。
+- 比对：4 个哈希 + 4 份 projection 字节（487/536/536/536 B）**逐字符/逐字节一致**后回填（详见 docs/46 §二）。
+
+### 7.2 `GH-P2` 表
+
+| 场景 ID | tick | 状态要点（`schema_version=2`, `rng=0`, `eval_mode=Edit`, `pending={}`） | logical_hash |
+|---|---|---|---|
+| **GH-P2-01** | 1 | n1 Box(0,0,0,1000,1000,200)；n2 Box(1000,0,0,1000,1000,400)；n3 Actor(r200,h800,x500,y500,z200)；n4 MoveRule(500,0,300,100)；n5 Goal(1200,300,400,600,400,100,horizon3)；无边 | `0x8d95600ec253bd7f4b4baaae3bbdf951346039b8346a0cd3f2713730e0393e06` |
+| **GH-P2-02** | 2 | 同上，n3 x=1000,y=500,z=400；边 `l1: n3.out → n4.actor` | `0x8b4bb1f3fbb87636b6e69e91293728242fd0daefc05806b852d942709c71ea56` |
+| **GH-P2-03** | 3 | 同上，n3 x=1500,y=500,z=400 | `0x291427c9dbcbc20b460a6418163b687c979d8f7cab55818be11407574164d15c` |
+| **GH-P2-04** | 4 | 同上，n2 z=300（top=700）；n3 x=2000,y=500,z=700 | `0x482a5bd880700dff6825d9d2399b29cda342a9155cde7b57f3a8df21568a78b5` |
+
+### 7.3 M-01 断言口径变更（已登记，docs/44 §七-1）
+
+- `v0.2.0` 起 `vloom init` 默认写入 `schema_version = 2` → 空世界哈希为 **GH-02**（`0x19e525c1…b984`，本值 v0.1 已锁定，非新算）。
+- **GH-01**（`0xefa0a4dc…93d1`）继续有效，复现方式：`vloom init --schema-version 1`。
+- `M-01` 的断言由「`init` → GH-01」调整为「`init` → GH-02；`init --schema-version 1` → GH-01」；M-02~M-12 未受影响。
+
+> M-01 更新行（追加，不覆盖原行）：| M-01' | `init --schema-version 1` / `init` | hash=GH-01 / GH-02 | v0.2.0 默认 sv=2 |
+
+### 7.4 `validate` 输出形状追加（docs/44 §七-2/3，A-43-01/02）
+
+- FAIL：`ok=false`、`code="VALIDATE_FAIL"`、**退出码 4**、`data.results` 保留；FAIL 项含 `detail` 键，PASS 项省略该键。
+- 未知规则名仍为 `ERR_SCHEMA_INVALID`（退出码 2）。
+- `validate` 不写 `VALIDATE` 事件（事件条数不变，docs/41 A-41-02 / docs/45 C-04）。
+
+### 7.5 备注（pending 与哈希）
+
+`set-param` 入队后 `logical_hash` 随 `pending` 变化（投影白名单含 `pending`，与 §6.1 及 docs/30 §6.7-1 的 CL-01 一致）；
+故「`set-param` → hash 不变」的旧表述不适用于任何版本的世界，实际不变量是**图状态零变更**（详见 docs/46 C-07）。

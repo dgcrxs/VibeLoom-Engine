@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "vloom", version = "0.1.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
+#[command(name = "vloom", version = "0.2.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
 struct Cli {
     /// World 工作区目录（缺省当前目录）
     #[arg(long, global = true, default_value = ".")]
@@ -29,8 +29,11 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// 初始化空 World
-    Init,
+    /// 初始化空 World（默认 schema_version=2；`--schema-version 1` 复现 v0.1 GH-01）
+    Init {
+        #[arg(long = "schema-version", default_value_t = 2)]
+        schema_version: u32,
+    },
     /// 节点管理
     Node {
         #[command(subcommand)]
@@ -157,7 +160,9 @@ fn main() {
     let pretty = cli.pretty;
 
     match cli.command {
-        Cmd::Init => commands::init::run(root, seed.unwrap_or(0), pretty),
+        Cmd::Init { schema_version } => {
+            commands::init::run(root, seed.unwrap_or(0), schema_version, pretty)
+        }
         Cmd::Node { action } => match action {
             NodeCmd::Add { r#type, params } => {
                 commands::node::add(root, seed, budget, &r#type, &params, pretty)

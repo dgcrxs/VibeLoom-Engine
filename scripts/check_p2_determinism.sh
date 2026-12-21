@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# scripts/check_p2_determinism.sh —— P2 确定性 / 领域纪律静态门禁（docs/44 §四）
+#
+# 检查项：
+#  1. 领域 crate 禁浮点（f32/f64/sqrt/powf/to_radians）
+#  2. 领域 crate 禁状态（static/thread_local/lazy_static/OnceLock）
+#  3. 全仓禁壁钟 / 线程随机 / HashMap / HashSet（源码，排除 #[cfg(test)] 行内）
+#  4. 依赖方向：world 不得依赖 geom/game；geom 零内部依赖；game 不得依赖 eval/contract
+#  5. 只读契约面零 &mut World（转调 check_no_mut_world.sh）
+#  6. 哈希投影白名单（转调 check_projection_whitelist.sh）
+#
+# 退出码：0=全通过；1=有命中（CI 阻断）
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+P2_CRATES=(
+  "engine/vibeloom-geom/src"
+  "engine/vibeloom-game/src"
+)
+
+FAIL=0
+hit() { echo "GATE_FAIL: $*" >&2; FAIL=1; }
+
+# 1) 禁浮点
+OUT="$(grep -rnE 'f32|f64|sqrt|powf|to_radians' engine/vibeloom-geom/src engine/vibeloom-game/src || true)"
+[ -z "$OUT" ] || hit "领域 crate 出现浮点：$OUT"
+
+# 2) 禁状态
+OUT="$(grep -rnE '\bstatic\b|thread_local|lazy_static|OnceLock|Mutex|RwLock' engine/vibeloom-geom/src engine/vibeloom-game/src || true)"
+[ -z "$OUT" ] || hit "领域 crate 出现全局/可变共享状态：$OUT"
+
+# 3) 禁壁钟 / 随机 / 非确定容器
+OUT="$(grep -rnE 'SystemTime|Instant::now|thread_rng|HashMap|HashSet|UNIX_EPOCH' engine cli --include='*.rs' \
+        | grep -vE ':[0-9]+:[[:space:]]*//' || true)"
+[ -z "$OUT" ] || hit "出现壁钟/线程随机/非确定容器：$OUT"
+
+# 4) 依赖方向（Cargo.toml 白名单）
+WORLD_DEPS="$(grep -nE 'vibeloom-(geom|game|eval|contract)' engine/vibeloom-world/Cargo.toml || true)"
+[ -z "$WORLD_DEPS" ] || hit "vibeloom-world 出现反向依赖：$WORLD_DEPS"
+
+# 依赖行 = 排除节头/元信息/注释/空行后的所有行；geom 必须一条也没有
+GEOM_DEPS="$(grep -vE '^[[:space:]]*(#|\[|name|version|edition|license|$)' engine/vibeloom-geom/Cargo.toml || true)"
+[ -z "$GEOM_DEPS" ] || hit "vibeloom-geom 必须零依赖：$GEOM_DEPS"
+
+GAME_DEPS="$(grep -nE 'vibeloom-(eval|contract|abi)|clap|anyhow' engine/vibeloom-game/Cargo.toml || true)"
+[ -z "$GAME_DEPS" ] || hit "vibeloom-game 依赖越界：$GAME_DEPS"
+
+# 5/6) 只读面与投影白名单
+bash scripts/check_no_mut_world.sh || FAIL=1
+bash scripts/check_projection_whitelist.sh || FAIL=1
+
+if [ "$FAIL" -ne 0 ]; then
+  exit 1
+fi
+echo "GATE_PASS: check_p2_determinism (禁浮点/禁状态/禁壁钟/依赖方向/只读面/投影白名单 全部通过)"

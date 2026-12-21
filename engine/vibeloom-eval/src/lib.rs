@@ -9,7 +9,7 @@ pub use edit::eval_edit;
 pub use evaluator::{compute_node, eval_incremental, node_fingerprint, EvalReceipt, StepReceipt, MAX_TICKS, TICK_COST};
 pub use render::RenderFrame;
 pub use rules::{apply_rules_in_order, RuleTrace};
-pub use sim::step_sim;
+pub use sim::{step_sim, tick_once, TickFrame};
 
 use vibeloom_world::{LeU32, NodeId, VlimoError, World};
 

@@ -2,7 +2,7 @@ use crate::commands::open;
 use crate::output::{fail_error, fail_with, succeed};
 use serde_json::{json, Value};
 use std::path::Path;
-use vibeloom_contract::{AuditTarget, GraphFormat, QueryApi};
+use vibeloom_contract::{AuditTarget, GraphFormat, QueryApi, SemanticApi};
 use vibeloom_world::{EventJson, LeU32, LeU64, LogicalHash, NodeId, VlimoError};
 
 type R = Result<(&'static str, Value), VlimoError>;
@@ -21,7 +21,7 @@ pub fn graph(root: &Path, seed: Option<i64>, budget: Option<u32>, format: &str, 
         } else {
             let nodes: Vec<Value> = g.nodes.iter().map(|n| json!({
                 "node_id": n.node_id.as_str(),
-                "kind": n.kind.as_str().to_lowercase(),
+                "kind": n.kind.code_name(),
                 "params": n.params.iter().map(|(k, v)| (k.as_str(), v.value())).collect::<std::collections::BTreeMap<_, _>>(),
                 "inputs": n.inputs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<std::collections::BTreeMap<_, _>>(),
                 "node_state": n.node_state.as_str().to_uppercase(),
@@ -75,35 +75,73 @@ pub fn step(root: &Path, seed: Option<i64>, budget: Option<u32>, ticks: u32, pre
 pub fn query(root: &Path, seed: Option<i64>, budget: Option<u32>, kind: &str, target: &str, pretty: bool) -> ! {
     let r: R = (|| {
         let c = open(root, seed, budget)?;
-        let id = NodeId::new(target);
         match kind {
-            "state" => {
-                let s = c.state(&id)?;
+            // SQ-Q1：只读语义查询（Actor 当前几何/支撑状态）
+            "actor_state" => {
+                if target.contains(':') {
+                    return Err(VlimoError::ParamType);
+                }
+                let a = c.actor_state(&NodeId::new(target))?;
                 Ok(("QUERY_RESULT", json!({
-                    "node_id": s.node_id.as_str(),
-                    "kind": s.kind.as_str().to_lowercase(),
-                    "params": s.params.iter().map(|(k, v)| (k.as_str(), v.value())).collect::<std::collections::BTreeMap<_, _>>(),
-                    "inputs": s.inputs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<std::collections::BTreeMap<_, _>>(),
-                    "node_state": s.node_state.as_str().to_uppercase(),
+                    "x": a.x,
+                    "y": a.y,
+                    "z": a.z,
+                    "radius": a.radius,
+                    "height": a.height,
+                    "grounded": a.grounded,
+                    "support_box": a.support_box.as_ref().map(|n| n.as_str()),
                 })))
             }
-            "result" => {
-                let v = c.result(&id)?;
+            // SQ-Q2：只读语义查询（rollout 可达性报告，target = `<actor>:<goal>`）
+            "reach" => {
+                let (aid, gid) = target.split_once(':').ok_or(VlimoError::ParamType)?;
+                if aid.is_empty() || gid.is_empty() {
+                    return Err(VlimoError::ParamType);
+                }
+                let rep = c.reach(&NodeId::new(aid), &NodeId::new(gid))?;
                 Ok(("QUERY_RESULT", json!({
-                    "node_id": v.node_id.as_str(),
-                    "value": i64::try_from(v.value.value()).map_err(|_| VlimoError::EvalError)?,
-                    "fingerprint": v.fingerprint.to_hex(),
+                    "reachable": rep.reachable,
+                    "reached_tick": rep.reached_tick,
+                    "horizon": rep.horizon,
+                    "ticks_simulated": rep.ticks_simulated,
+                    "final_x": rep.final_x,
+                    "final_y": rep.final_y,
+                    "final_z": rep.final_z,
+                    "reason": rep.reason.as_str(),
                 })))
             }
-            "slice" => {
-                let s = c.state(&id)?;
-                Ok(("QUERY_RESULT", json!({
-                    "node_id": s.node_id.as_str(),
-                    "node_state": s.node_state.as_str().to_uppercase(),
-                    "ports": s.inputs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<std::collections::BTreeMap<_, _>>(),
-                })))
+            _ => {
+                let id = NodeId::new(target);
+                match kind {
+                    "state" => {
+                        let s = c.state(&id)?;
+                        Ok(("QUERY_RESULT", json!({
+                            "node_id": s.node_id.as_str(),
+                            "kind": s.kind.code_name(),
+                            "params": s.params.iter().map(|(k, v)| (k.as_str(), v.value())).collect::<std::collections::BTreeMap<_, _>>(),
+                            "inputs": s.inputs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<std::collections::BTreeMap<_, _>>(),
+                            "node_state": s.node_state.as_str().to_uppercase(),
+                        })))
+                    }
+                    "result" => {
+                        let v = c.result(&id)?;
+                        Ok(("QUERY_RESULT", json!({
+                            "node_id": v.node_id.as_str(),
+                            "value": i64::try_from(v.value.value()).map_err(|_| VlimoError::EvalError)?,
+                            "fingerprint": v.fingerprint.to_hex(),
+                        })))
+                    }
+                    "slice" => {
+                        let s = c.state(&id)?;
+                        Ok(("QUERY_RESULT", json!({
+                            "node_id": s.node_id.as_str(),
+                            "node_state": s.node_state.as_str().to_uppercase(),
+                            "ports": s.inputs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<std::collections::BTreeMap<_, _>>(),
+                        })))
+                    }
+                    _ => Err(VlimoError::SchemaInvalid),
+                }
             }
-            _ => Err(VlimoError::SchemaInvalid),
         }
     })();
     emit(r, pretty)

@@ -19,4 +19,4 @@ pub use hash::{compute_chain_hash, compute_logical_hash, genesis_hash, DOMAIN_SE
 pub use rng::SplitMix64;
 pub use snapshot::{decode_snapshot, encode_snapshot, SnapshotMeta, SnapshotStore, FORMAT_VERSION, SNAPSHOT_KEEP};
 pub use types::*;
-pub use world::World;
+pub use world::{apply_actor_moves, check_schema_version, World, SCHEMA_VERSION_SUPPORTED};

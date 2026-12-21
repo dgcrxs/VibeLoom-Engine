@@ -1,0 +1,8 @@
+[package]
+name = "vibeloom-geom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# 叶子 crate：零内部依赖、零外部依赖（docs/41 §2.2）

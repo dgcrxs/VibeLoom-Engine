@@ -136,14 +136,8 @@ impl ReplayCommand {
 }
 
 pub fn parse_node_type(s: &str) -> Result<NodeType, VlimoError> {
-    match s.to_ascii_lowercase().as_str() {
-        "const" => Ok(NodeType::Const),
-        "add" => Ok(NodeType::Add),
-        "sub" => Ok(NodeType::Sub),
-        "mul" => Ok(NodeType::Mul),
-        "neg" => Ok(NodeType::Neg),
-        _ => Err(VlimoError::NodeTypeUnknown),
-    }
+    // 按 `code_name()` 大小写不敏感匹配（docs/42 §2.1：box/actor/move/goal，const..neg 不变）
+    NodeType::from_code_name(s)
 }
 
 #[cfg(test)]
@@ -155,7 +149,8 @@ mod tests {
     fn save_step_restore_replay_deterministic() {
         let root = std::env::temp_dir().join(format!("vloom_snap_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let mut c = Contract::init(&root, 0).unwrap();
+        // DH-01/GH-04 口径：v0.1 世界（sv=1）
+        let mut c = Contract::init_with_schema_version(&root, 0, 1).unwrap();
         c.submit(txn::make_command(CmdId::new("c1"), CommandPayload::NodeAdd {
             kind: NodeType::Const,
             params: BTreeMap::from([txn::param("value", 5)]),
@@ -177,7 +172,7 @@ mod tests {
     fn replay_never_mutates_real_world_bin() {
         let root = std::env::temp_dir().join(format!("vloom_replay_ro_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let c = Contract::init(&root, 0).unwrap();
+        let c = Contract::init_with_schema_version(&root, 0, 1).unwrap();
         let wb = c.store.world_bin();
         let el = c.store.events_log();
         let before_bin = std::fs::read(&wb).unwrap();

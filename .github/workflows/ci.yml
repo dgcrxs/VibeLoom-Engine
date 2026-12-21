@@ -19,4 +19,11 @@ jobs:
         run: |
           cargo test --workspace --locked
           cargo build --release --locked
+          bash scripts/check_p2_determinism.sh
+          bash scripts/check_no_mut_world.sh
+          bash scripts/check_projection_whitelist.sh
           bash scripts/release_smoke.sh ./target/release/vloom
+          ./target/release/vloom verify --scenario p2-cross-domain --json | tee /tmp/p2.json
+          grep -q '"passed":true' /tmp/p2.json
+          ./target/release/vloom verify --scenario save-step-restore --json | tee /tmp/v01.json
+          grep -q '"passed":true' /tmp/v01.json

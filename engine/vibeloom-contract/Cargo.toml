@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 vibeloom-world.workspace = true
+vibeloom-game.workspace = true
 vibeloom-eval.workspace = true
 serde.workspace = true
 postcard.workspace = true

@@ -1,6 +1,6 @@
 //! World：状态主权载体（docs/22 §5）。
 //! 运行期派生索引与 ID 计数器不进哈希/快照，restore 后 O(V+E) 重建（T2）。
-use crate::codec::{CanonStr, LeU32, LeU64};
+use crate::codec::{CanonStr, LeI64, LeU32, LeU64};
 use crate::graph::GraphIndex;
 use crate::hash::compute_logical_hash;
 use crate::types::*;
@@ -178,7 +178,13 @@ impl World {
     }
 
     /// 从快照 payload 构造临时 World（失败不触碰原 World）。
+    /// 版本准入（docs/42 §4.2-2）：`schema_version ∉ {1,2}` 或 `sv==1` 且含 disc 5..8
+    /// → `ERR_SCHEMA_VERSION_UNSUPPORTED`（先于任何状态构造/哈希比对）。
     pub fn from_payload(payload: &SnapshotPayload) -> Result<Self, crate::error::VlimoError> {
+        check_schema_version(
+            payload.schema_version.value(),
+            payload.graph.nodes.values().map(|n| n.kind),
+        )?;
         let mut w = Self {
             nodes: payload.graph.nodes.clone(),
             edges: payload.graph.edges.clone(),
@@ -222,6 +228,50 @@ impl World {
             }
         }
     }
+
+    /// 单一判定源（docs/45 C-02）：世界是否含**已应用** P2 节点（disc 5..8）。
+    /// `pending` 未应用不计；`validate` 规则集扩展与 `eval_incremental` 的 dirty 并入共用本函数。
+    pub fn has_p2_nodes(&self) -> bool {
+        self.nodes.values().any(|n| n.kind.is_p2())
+    }
+}
+
+/// 支持的 `schema_version` 集合 = {1, 2}（docs/42 §4.1，唯一权威）。
+pub const SCHEMA_VERSION_SUPPORTED: [u32; 2] = [1, 2];
+
+/// 校验 schema 版本准入（加载 / 快照 / 跨版本）：越界或 sv=1 含 P2 节点 → `ERR_SCHEMA_VERSION_UNSUPPORTED`。
+pub fn check_schema_version(
+    schema_version: u32,
+    nodes: impl Iterator<Item = NodeType>,
+) -> Result<(), crate::error::VlimoError> {
+    if !SCHEMA_VERSION_SUPPORTED.contains(&schema_version) {
+        return Err(crate::error::VlimoError::SchemaVersionUnsupported);
+    }
+    if schema_version == 1 && nodes.into_iter().any(|k| k.is_p2()) {
+        return Err(crate::error::VlimoError::SchemaVersionUnsupported);
+    }
+    Ok(())
+}
+
+/// 唯一位置写入口（docs/41 §五）：只改 `Actor.params` 的 `x/y/z` 三键的值（不增键、不改结构）。
+/// 写值已由领域层 `i64::try_from` 校验收窄，逐字节进哈希与快照。
+pub fn apply_actor_moves(
+    world: &mut World,
+    moves: &[crate::types::ActorMove],
+) -> Result<(), crate::error::VlimoError> {
+    for mv in moves {
+        let node = world
+            .nodes
+            .get_mut(&mv.node_id)
+            .ok_or(crate::error::VlimoError::NodeNotFound)?;
+        if node.kind != NodeType::Actor {
+            return Err(crate::error::VlimoError::ParamType);
+        }
+        node.params.insert(CanonStr::new("x"), LeI64::new(mv.x));
+        node.params.insert(CanonStr::new("y"), LeI64::new(mv.y));
+        node.params.insert(CanonStr::new("z"), LeI64::new(mv.z));
+    }
+    Ok(())
 }
 
 fn max_num_suffix<'a>(keys: impl Iterator<Item = &'a str>) -> u64 {

@@ -10,8 +10,8 @@
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.75%2B%20%7C%20edition%202021-orange.svg)](https://www.rust-lang.org/)
-[![Version](https://img.shields.io/badge/version-v0.1.0-22D3EE.svg)](https://github.com/dgcrxs/VibeLoom-Engine/releases/tag/v0.1.0)
-[![Docs](https://img.shields.io/badge/docs-40%20%E4%BB%BD-818CF8.svg)](docs/00-交付总报告.md)
+[![Version](https://img.shields.io/badge/version-v0.2.0-22D3EE.svg)](https://github.com/dgcrxs/VibeLoom-Engine/releases/tag/v0.2.0)
+[![Docs](https://img.shields.io/badge/docs-50%20%E4%BB%BD-818CF8.svg)](docs/00-交付总报告.md)
 [![CI](https://github.com/dgcrxs/VibeLoom-Engine/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dgcrxs/VibeLoom-Engine/actions/workflows/ci.yml)
 
 </div>
@@ -22,6 +22,7 @@
 
 - [What is VibeLoom](#what-is-vibeloom)
 - [Designed for AI Creation](#designed-for-ai-creation)
+- [Current Status: v0.2.0-P2 (Modeling + Game Minimal Cross-domain Slice)](#current-status-v020-p2-modeling--game-minimal-cross-domain-slice)
 - [Current Status: v0.1.0 Kernel MVP](#current-status-v010-kernel-mvp)
 - [Architecture Overview](#architecture-overview)
 - [Quick Start](#quick-start)
@@ -46,7 +47,7 @@
 
 **Three-layer architecture**:
 
-| Layer | Responsibility | Status in v0.1.0 |
+| Layer | Responsibility | Status in v0.2.0 |
 |---|---|---|
 | **Kernel Foundation (L1)** | State sovereignty, transactions, unified evaluator, snapshot replay, logical hash, narrow ABI | ✅ Implemented (Rust) |
 | **Agent Contract Surface (L2)** | Command / Query / Validation / Snapshot-Replay narrow contracts + command budget + causal audit | ✅ Minimal implementation |
@@ -66,13 +67,31 @@
 
 ---
 
+## Current Status: v0.2.0-P2 (Modeling + Game Minimal Cross-domain Slice)
+
+> P2 slice is in on top of v0.1.0; every v0.1.0 rule (`DOMAIN_SEP` / projection / snapshot container / encoding / golden values GH-01~06) is unchanged.
+> See [docs/46-P2黄金值与验收](docs/46-P2黄金值与验收.md) for the full backfill and measurements.
+
+### P2 additions (v0.2.0)
+
+- Two new domain crates: `vibeloom-geom` (integer AABB predicates; zero deps, zero floats) and `vibeloom-game` (stepping rule / rollout / 4 invariants)
+- Four new node types (append-only discriminants): `box`(5) / `actor`(6) / `move`(7) / `goal`(8); new error code `ERR_SCHEMA_VERSION_UNSUPPORTED`(17)
+- `schema_version` support set `{1, 2}`: `init` now defaults to **2** (`--schema-version 1` reproduces v0.1 / GH-01); cross-version load & restore rejected
+- Tick is unified into the single `vibeloom_eval::tick_once` (pending → rule stepping in `NodeId` order → tick++ → incremental eval → hash) with all-or-nothing rollback
+- Read-only semantic queries: `query --kind actor_state --target <actor>`, `query --kind reach --target <actor>:<goal>` (`&self`, zero side effects)
+- `validate` rule set 3 → **7** (`reach_goal` / `actor_supported` / `no_penetration` / `goal_grounded`, appended only when the world holds P2 nodes); FAIL → `ok=false`, exit code **4**, `detail` vocabulary
+- New gates: `vloom verify --scenario p2-cross-domain`, `GH-P2-01~04` double-ended lock (`scripts/gen_gh_p2.py` vs Rust measurements), static gate `scripts/check_p2_determinism.sh`
+- Tests: `cargo test --workspace --locked` → **99 passed** (45 from v0.1 + 54 new)
+
+---
+
 ## Current Status: v0.1.0 Kernel MVP
 
 > **This release = CLI / headless kernel**: anything that can prove hash consistency under headless mode with pure parametric nodes is in; anything needing visuals, domain semantics, or a GUI is out.
 
 ### Implemented
 
-- Rust workspace (5 member crates): `vibeloom-world` / `vibeloom-eval` / `vibeloom-contract` / `vibeloom-abi` (skeleton) / `vloom` CLI
+- Rust workspace (5 member crates; 7 since v0.2.0): `vibeloom-world` / `vibeloom-eval` / `vibeloom-contract` / `vibeloom-abi` (skeleton) / `vloom` CLI
 - Executable creative graph World: nodes (`Const` / `Add` / `Sub` / `Mul` / `Neg`), ports, explicit dependency edges, deterministic topological ordering (Kahn + deterministic queue)
 - Unified evaluator: **EDIT** incremental recompute (dependency subgraph + `affected_nodes`), **SIM** fixed-tick (rollback-able RNG, per-tick hash, no wall clock), **RENDER** reserved trait
 - Logical hash (SHA-256 + domain separation), postcard fixed-width canonical encoding, deterministic serialization
@@ -126,11 +145,11 @@ cd VibeLoom-Engine
 # Build (release)
 cargo build --release
 
-# Full test suite (expect 45 passed, 0 failed)
-cargo test --workspace
+# Full test suite (expect 99 passed, 0 failed)
+cargo test --workspace --locked
 
 # Version
-./target/release/vloom --version    # vloom 0.1.0
+./target/release/vloom --version    # vloom 0.2.0
 
 # Optional: install into PATH
 cargo install --path cli/vloom --locked
@@ -144,8 +163,9 @@ cargo install --path cli/vloom --locked
 export VLOOM=./target/release/vloom
 export WORLD="$(mktemp -d)"
 
-# 1) Initialize an empty World — logical hash = GH-01
-$VLOOM --world "$WORLD" init
+# 1) Initialize an empty World — use v0.1 semantics (sv=1) to reproduce GH-01
+#    Note: since v0.2.0 `init` defaults to schema_version=2; empty-World hash = GH-02 = 0x19e525c1f2bcf1df50ab4a4af40180b0609e97465215af2a38b46bda77a3b984
+$VLOOM --world "$WORLD" init --schema-version 1
 # → 0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1
 
 # 2) Submit pure-data commands (enqueued as PENDING, applied next tick)
@@ -172,7 +192,7 @@ Release smoke / CI gate in one command:
 
 ```bash
 bash scripts/release_smoke.sh ./target/release/vloom
-# → GATE_PASS (GH-01/GH-04 matched, verify passed, zero side-effect)
+# → GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 matched, validate OK, verify both scenarios passed, zero side-effect)
 ```
 
 ---
@@ -193,16 +213,16 @@ Global options: `--world <DIR>` (workspace directory), `--json` (default) / `--p
 | `graph` | Inspect graph structure (read-only) |
 | `eval` | EDIT incremental evaluation |
 | `step --ticks <N>` | SIM advance N ticks (`N∈[1,5000]`, `ticks×2` counted into budget cost) |
-| `query --kind <KIND> --target <NODE>` | Read-only node state / result query |
+| `query --kind <KIND> --target <NODE>` | Read-only node state / result query; `KIND` includes `result` / `actor_state` (`--target <actor>`) / `reach` (`--target <actor>:<goal>`) |
 | `hash` | Print current logical hash (read-only) |
-| `validate [--rule acyclic]` | Pure-function invariant validation (read-only) |
+| `validate [--rule acyclic]` | Pure-function invariant validation (read-only); rule set of 7 (4 P2 rules appended only when the world holds P2 nodes); FAIL → exit code **4** |
 | `events --since <SEQ> --limit <N>` | View causal event log (read-only) |
 | `audit --node <NODE>` / `--hash <H>` | Causal audit (read-only) |
 | `snapshot save --tag <T>` / `list` / `restore --id <ID>` | Snapshot save / list / atomic restore |
 | `replay --commands <FILE> --to-hash <H>` | Replay command sequence (read-only copy) |
-| `verify --scenario save-step-restore` | CI determinism gate |
+| `verify --scenario save-step-restore` / `p2-cross-domain` | CI determinism gate (self-contained temp dir, never touches `--world`) |
 
-**Response body**: `{"ok": bool, "code": string, "data": object|null, "error": string|null}`. Exit codes: `0` success / `2` usage & schema / `3` budget / `5` restore failure / `6` determinism gate failure, etc.
+**Response body**: `{"ok": bool, "code": string, "data": object|null, "error": string|null}`. Exit codes: `0` success / `1` `EVAL_ERROR` (incl. overflow, whole-tick atomic rollback) / `2` usage & schema (incl. `ERR_SCHEMA_VERSION_UNSUPPORTED`) / `3` budget / `4` `validate` FAIL / `5` restore failure / `6` determinism gate failure, etc.
 
 ---
 
@@ -220,7 +240,7 @@ logical_hash = SHA256(
 - **Not hashed (layout layer)**: node coordinates, viewport pan/zoom, groups, comments, selection (shell-private)
 - **Encoding**: fixed-width little-endian scalars + postcard varint container lengths; **no floating point** in the logical layer (params `i64`, intermediates `i128`, overflow → `Err`); RNG = SplitMix64 (single `u64` state, captured in snapshots for exact rollback)
 
-**Golden values** (`schema_version = 1`, independent CI cross-check baseline):
+**Golden values** (`schema_version = 1` unless noted in-row; independent CI cross-check baseline):
 
 | ID | Scenario | logical_hash |
 |---|---|---|
@@ -231,17 +251,29 @@ logical_hash = SHA256(
 | GH-05 | GH-03 with `rng_state = 7` | `0x2332d5af08a00d1525c280bbab1f60974e346a6d9615d22f3d8ce9ca982513bf` |
 | GH-06 | GH-03 with `eval_mode = SIM` | `0x7a98ffab3aeb4f00e0b68c832d1bd738ad682633378ffed879bd850a81c1576b` |
 
+**P2 golden values** (`schema_version = 2`; `GH-P2-01~04` locked from both ends: `scripts/gen_gh_p2.py` ↔ `golden_p2.rs`; see [docs/46](docs/46-P2黄金值与验收.md)):
+
+| ID | Scenario | logical_hash |
+|---|---|---|
+| GH-P2-01 | 2 Box + Actor + MoveRule + Goal (no edges), tick 1 | `0x8d95600ec253bd7f4b4baaae3bbdf951346039b8346a0cd3f2713730e0393e06` |
+| GH-P2-02 | Same, `n3` at (1000,500,400), edge `n3.out → n4.actor`, tick 2 | `0x8b4bb1f3fbb87636b6e69e91293728242fd0daefc05806b852d942709c71ea56` |
+| GH-P2-03 | Same, `n3` (1500,500,400), tick 3 | `0x291427c9dbcbc20b460a6418163b687c979d8f7cab55818be11407574164d15c` |
+| GH-P2-04 | Same, `n2.z=300`, `n3` (2000,500,700), tick 4 | `0x482a5bd880700dff6825d9d2399b29cda342a9155cde7b57f3a8df21568a78b5` |
+
 ---
 
 ## Quality & Security Gates
 
 | Gate | Result | Evidence |
 |---|---|---|
-| Full test suite | ✅ 45 passed / 0 failed | `cargo test --workspace` |
+| Full test suite | ✅ 99 passed / 0 failed (v0.1 45 + P2 54) | `cargo test --workspace --locked` |
 | Determinism acceptance DH-01~07 | ✅ All satisfied | [docs/32](docs/32-测试用例与执行结果.md), [docs/33](docs/33-质量门禁结论.md) |
 | Quality gate | 🟢 PASS | [docs/33-质量门禁结论.md](docs/33-质量门禁结论.md) |
 | Release security gate | 🟢 PASS | [docs/35-上线安全门禁.md](docs/35-上线安全门禁.md) |
 | Release smoke | ✅ GATE_PASS | `bash scripts/release_smoke.sh` |
+| P2 quality gate (docs/47) | 🟢 PASS (0 blockers) | [docs/47-P2质量门禁结论.md](docs/47-P2质量门禁结论.md) |
+| P2 security re-verification (docs/48) | 🟢 PASS (0 blockers) | [docs/48-P2安全复验.md](docs/48-P2安全复验.md) |
+| P2 determinism gate | ✅ `verify --scenario p2-cross-domain` passed | `GH-P2-01~04` double-ended match; `bash tests/qa/04_p2_crossdomain.sh` → PASS=45 |
 
 > Defects found and closed under strict mode: multi-edge DAG misclassified as a cycle (BUG-QA-001), `--budget` bypassing the 256 cap (SEC-01), `step` not charging tick cost (SEC-02), `chain_hash` missing fields (SEC-03), snapshot id path traversal (SEC-04) — all fixed with regression coverage.
 
@@ -252,13 +284,15 @@ logical_hash = SHA256(
 ```text
 VibeLoom-Engine/
 ├── engine/
+│   ├── vibeloom-geom/       # P2: integer AABB predicates (zero deps, zero floats)
+│   ├── vibeloom-game/       # P2: rule stepping / rollout / 4 invariants
 │   ├── vibeloom-world/      # State sovereignty: graph / hash / snapshot / events / RNG
 │   ├── vibeloom-eval/       # Unified evaluator: EDIT / SIM / RENDER (reserved)
-│   ├── vibeloom-contract/   # Four Agent contract surfaces + budget
+│   ├── vibeloom-contract/   # Four Agent contract surfaces + budget + semantic queries
 │   └── vibeloom-abi/        # Narrow C ABI skeleton (reserved)
 ├── cli/vloom/               # vloom CLI (20 commands)
-├── docs/                    # 40 delivery documents (00~39)
-├── scripts/                 # release_smoke.sh / backup_world.sh
+├── docs/                    # 50 delivery documents (00~49)
+├── scripts/                 # release_smoke.sh / backup_world.sh / check_p2_determinism.sh / check_no_mut_world.sh / check_projection_whitelist.sh / gen_gh_p2.py
 ├── tests/qa/                # QA independent regression scripts & probes
 ├── web/ · desktop/          # Future shells (design ready in docs/07~13)
 ├── .github/workflows/ci.yml # CI gate (cargo test + build + smoke)
@@ -275,7 +309,8 @@ VibeLoom-Engine/
 - **Architecture & Data**: [Tech Stack](docs/14-技术栈选型.md) · [Architecture Blueprint](docs/15-整体架构方案.md) · [Repo Structure](docs/16-目录结构.md) · [State Entity Modeling](docs/21-内核状态实体建模.md) · [Core Data Structures](docs/22-核心数据结构定义.md) · [Enums & State Machines](docs/23-状态枚举与状态机.md)
 - **API Contracts**: [Interface Contract](docs/26-接口契约.md) · [Contract JSON Schema](docs/27-契约JSON-Schema.md) · [Mocks & Golden Values](docs/28-接口Mock与黄金值.md)
 - **Implementation & Quality**: [Kernel Startup & Verification](docs/30-内核启动与验证.md) · [Test Plan](docs/31-测试计划.md) · [Test Cases & Results](docs/32-测试用例与执行结果.md) · [Quality Gate](docs/33-质量门禁结论.md) · [Security Audit](docs/34-安全审计报告.md) · [Release Security Gate](docs/35-上线安全门禁.md)
-- **Release & Operations**: [Release Notes v0.1.0](docs/36-发布说明-v0.1.0.md) · [Build & Distribution](docs/37-构建与分发.md) · [Rollback Plan](docs/38-回滚预案.md) · [Monitoring & Ops Runbook](docs/39-监控与运维手册.md)
+- **Release & Operations**: [Release Notes v0.2.0](docs/49-P2发布说明-v0.2.0.md) · [Release Notes v0.1.0](docs/36-发布说明-v0.1.0.md) · [Build & Distribution](docs/37-构建与分发.md) · [Rollback Plan](docs/38-回滚预案.md) · [Monitoring & Ops Runbook](docs/39-监控与运维手册.md)
+- **P2 Slice (v0.2.0)**: [P2 Requirements & Acceptance](docs/40-P2需求与验收.md) · [P2 Architecture & Crates](docs/41-P2架构与crate划分.md) · [P2 Data Structures & Enums](docs/42-P2数据结构与枚举.md) · [P2 Contracts & CLI](docs/43-P2接口契约与CLI.md) · [P2 Tests & Risks](docs/44-P2测试与风险清单.md) · [P2 Data Model Impact](docs/45-P2数据模型影响与一致性.md) · [P2 Golden Values & Acceptance](docs/46-P2黄金值与验收.md) · [P2 Quality Gate](docs/47-P2质量门禁结论.md) · [P2 Security Re-verification](docs/48-P2安全复验.md) · [Release Notes v0.2.0](docs/49-P2发布说明-v0.2.0.md)
 
 ---
 
@@ -284,7 +319,7 @@ VibeLoom-Engine/
 | Phase | Content | Exit Criteria | Status |
 |---|---|---|---|
 | **P1 Headless Unified Kernel** | World + evaluator + snapshot replay + minimal Agent contract, pure parametric nodes | CI `save → step N → restore → step N` hashes identical | ✅ **Shipped in v0.1.0** |
-| **P2 Modeling + Game Cross-domain Slice** | Basic geometry construction nodes + collision/motion rule nodes | Cross-domain invariants hold after geometry param changes | ⏳ Next |
+| **P2 Modeling + Game Cross-domain Slice** | Basic geometry construction nodes + collision/motion rule nodes | Cross-domain invariants hold after geometry param changes | ✅ **Shipped in v0.2.0** |
 | **P3 Timeline & Video Evaluation** | Timeline sampling, pure-function frame evaluation | Video evaluation never pollutes simulation state; per-frame hash stable | Planned |
 | **P4 Render Backend & Node Library** | Real-time rendering, complex geometry ops, compositing nodes | Renderer stays a read-only observer | Planned |
 | **P5 Three Shells** | Web infinite canvas / blueprint editor, Desktop | Canvas composes the kernel while staying deterministic | Design ready |

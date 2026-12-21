@@ -1,4 +1,4 @@
-//! 16 个内核错误码，显式 discriminant 一次性锁定（docs/23 §2.7, docs/26 §3.3）。
+//! 内核错误码（v0.1 十六项 + P2 追加 disc 17），显式 discriminant 一次性锁定（docs/23 §2.7, docs/26 §3.3, docs/42 §2.2）。
 use crate::codec::LeU32;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -38,6 +38,9 @@ pub enum VlimoError {
     EvalError = 14,
     #[error("NON_DETERMINISTIC_CLOCK_READ")]
     NonDeterministicClockRead = 15,
+    // disc 16 为历史占位保留：永不复用（docs/42 §2.2）
+    #[error("ERR_SCHEMA_VERSION_UNSUPPORTED")]
+    SchemaVersionUnsupported = 17,
 }
 
 impl VlimoError {
@@ -59,6 +62,7 @@ impl VlimoError {
             Self::ModuleRejected => "MODULE_REJECTED",
             Self::EvalError => "EVAL_ERROR",
             Self::NonDeterministicClockRead => "NON_DETERMINISTIC_CLOCK_READ",
+            Self::SchemaVersionUnsupported => "ERR_SCHEMA_VERSION_UNSUPPORTED",
         }
     }
 
@@ -76,7 +80,8 @@ impl VlimoError {
             | Self::ParamType
             | Self::TicksInvalid
             | Self::AbiVersionMismatch
-            | Self::ModuleRejected => 2,
+            | Self::ModuleRejected
+            | Self::SchemaVersionUnsupported => 2,
             Self::BudgetExceeded | Self::BudgetQueued => 3,
             Self::ValidateFail => 4,
             Self::RestoreFail => 5,
@@ -108,10 +113,15 @@ mod tests {
             (VlimoError::ModuleRejected, 13),
             (VlimoError::EvalError, 14),
             (VlimoError::NonDeterministicClockRead, 15),
+            // disc 16 占位保留（不复用）
+            (VlimoError::SchemaVersionUnsupported, 17),
         ];
         for (e, d) in table {
             assert_eq!(e.discriminant().value(), d);
             assert!(!e.code().is_empty());
         }
+        // 每项 code/exit 对齐 docs/42 §2.2 / docs/43 §4.2
+        assert_eq!(VlimoError::SchemaVersionUnsupported.code(), "ERR_SCHEMA_VERSION_UNSUPPORTED");
+        assert_eq!(VlimoError::SchemaVersionUnsupported.exit_code(), 2);
     }
 }
