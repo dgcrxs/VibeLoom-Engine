@@ -1,0 +1,509 @@
+//! 核心类型：ID newtype、哈希、枚举（显式 discriminant）、图/命令/事件/快照结构。
+//! 字段声明序 = canonical 编码序（docs/22, docs/26）。
+use crate::codec::{CanonStr, LeI128, LeI64, LeU32, LeU64};
+use crate::error::VlimoError;
+use serde::de::{self, Deserializer, SeqAccess, Visitor};
+use serde::ser::{SerializeTuple, Serializer};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fmt;
+
+macro_rules! id_newtype {
+    ($name:ident) => {
+        #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub struct $name(CanonStr);
+        impl $name {
+            pub fn new(s: &str) -> Self {
+                Self(CanonStr::new(s))
+            }
+            pub fn as_str(&self) -> &str {
+                self.0.as_str()
+            }
+            pub fn as_canon(&self) -> &CanonStr {
+                &self.0
+            }
+        }
+        impl From<&str> for $name {
+            fn from(s: &str) -> Self {
+                Self::new(s)
+            }
+        }
+        impl From<String> for $name {
+            fn from(s: String) -> Self {
+                Self::new(&s)
+            }
+        }
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.0.serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                Ok(Self(CanonStr::deserialize(deserializer)?))
+            }
+        }
+    };
+}
+
+id_newtype!(NodeId);
+id_newtype!(LinkId);
+id_newtype!(CmdId);
+id_newtype!(SnapshotId);
+id_newtype!(ModuleId);
+id_newtype!(ResourceId);
+
+pub type ParamName = CanonStr;
+pub type PortName = CanonStr;
+pub type ParamValue = LeI64;
+pub type InterValue = i128;
+pub type CacheValue = LeI128;
+pub type Cost = LeU32;
+
+/// SHA-256 逻辑哈希，postcard 编码为裸 32 字节。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub struct LogicalHash([u8; 32]);
+
+impl LogicalHash {
+    pub const fn from_bytes(b: [u8; 32]) -> Self {
+        Self(b)
+    }
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+    pub fn from_hex(s: &str) -> Result<Self, VlimoError> {
+        let s = s.strip_prefix("0x").unwrap_or(s);
+        if s.len() != 64 {
+            return Err(VlimoError::SchemaInvalid);
+        }
+        let mut out = [0u8; 32];
+        for i in 0..32 {
+            let byte = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16)
+                .map_err(|_| VlimoError::SchemaInvalid)?;
+            out[i] = byte;
+        }
+        Ok(Self(out))
+    }
+    pub fn to_hex(&self) -> String {
+        let mut s = String::with_capacity(66);
+        s.push_str("0x");
+        for b in &self.0 {
+            s.push_str(&format!("{b:02x}"));
+        }
+        s
+    }
+}
+impl Serialize for LogicalHash {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+impl<'de> Deserialize<'de> for LogicalHash {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self(<[u8; 32]>::deserialize(deserializer)?))
+    }
+}
+
+macro_rules! code_enum {
+    ($name:ident { $($variant:ident = $disc:expr),+ $(,)? }) => {
+        #[repr(u32)]
+        #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+        pub enum $name { $( $variant = $disc, )+ }
+        impl $name {
+            pub fn to_code(self) -> LeU32 { LeU32::new(self as u32) }
+            pub fn from_code(c: LeU32) -> Result<Self, VlimoError> {
+                match c.value() {
+                    $( $disc => Ok(Self::$variant), )+
+                    _ => Err(VlimoError::SchemaInvalid),
+                }
+            }
+            pub fn as_str(self) -> &'static str {
+                match self { $( Self::$variant => stringify!($variant), )+ }
+            }
+            pub fn from_name(s: &str) -> Result<Self, VlimoError> {
+                match s.to_ascii_lowercase().as_str() {
+                    $( stringify!($variant) => Ok(Self::$variant), )+
+                    _ => Err(VlimoError::SchemaInvalid),
+                }
+            }
+        }
+        impl Serialize for $name {
+            fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                self.to_code().serialize(serializer)
+            }
+        }
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let c = LeU32::deserialize(deserializer)?;
+                Self::from_code(c).map_err(|_| serde::de::Error::custom("unknown enum discriminant"))
+            }
+        }
+    };
+}
+
+code_enum!(NodeType { Const = 0, Add = 1, Sub = 2, Mul = 3, Neg = 4 });
+code_enum!(EvalMode { Edit = 0, Sim = 1, Render = 2 });
+code_enum!(CommandKind { NodeAdd = 0, NodeRemove = 1, SetParam = 2, Link = 3, Unlink = 4, Step = 5 });
+code_enum!(CommandStatus { Pending = 0, Applied = 1, Rejected = 2, BudgetQueued = 3 });
+code_enum!(EventType { TxnApplied = 0, TickHash = 1, Restore = 2, Validate = 3, Rejected = 4, Budget = 5 });
+code_enum!(ValidateResult { Pass = 0, Fail = 1 });
+code_enum!(NodeRuntimeState { Active = 0, Dirty = 1, Unresolved = 2, Error = 3 });
+code_enum!(PortDirection { In = 0, Out = 1 });
+code_enum!(ValueType { Int = 0 });
+
+impl Default for NodeType { fn default() -> Self { Self::Const } }
+impl Default for EvalMode { fn default() -> Self { Self::Edit } }
+impl Default for CommandStatus { fn default() -> Self { Self::Pending } }
+impl Default for ValidateResult { fn default() -> Self { Self::Pass } }
+
+impl NodeType {
+    /// 节点参数签名：Const 需 value:i64，其余无参数
+    pub fn expected_params(self) -> &'static [&'static str] {
+        match self {
+            Self::Const => &["value"],
+            _ => &[],
+        }
+    }
+    pub fn input_ports(self) -> &'static [&'static str] {
+        match self {
+            Self::Const => &[],
+            Self::Add | Self::Sub | Self::Mul => &["a", "b"],
+            Self::Neg => &["a"],
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Node {
+    pub node_id: NodeId,
+    pub kind: NodeType,
+    pub params: BTreeMap<ParamName, LeI64>,
+    pub inputs: BTreeMap<PortName, LinkId>,
+    pub value_cache: Option<LeI128>,
+    pub cache_fingerprint: Option<LogicalHash>,
+}
+impl Node {
+    pub fn new(node_id: NodeId, kind: NodeType, params: BTreeMap<ParamName, LeI64>) -> Self {
+        Self {
+            node_id,
+            kind,
+            params,
+            inputs: BTreeMap::new(),
+            value_cache: None,
+            cache_fingerprint: None,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Edge {
+    pub link_id: LinkId,
+    pub from_node: NodeId,
+    pub from_port: PortName,
+    pub to_node: NodeId,
+    pub to_port: PortName,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct RngState {
+    pub state: LeU64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ComponentState {
+    pub module_id: ModuleId,
+    pub abi_version: LeU32,
+    pub projection: BTreeMap<ParamName, LeI64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct ResourceMeta {
+    pub resource_id: ResourceId,
+    pub kind: CanonStr,
+    pub logical_ref: CanonStr,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum CommandPayload {
+    NodeAdd { kind: NodeType, params: BTreeMap<ParamName, LeI64> },
+    NodeRemove { node_id: NodeId },
+    SetParam { node_id: NodeId, key: ParamName, value: LeI64 },
+    Link { from_node: NodeId, from_port: PortName, to_node: NodeId, to_port: PortName },
+    Unlink { link_id: LinkId },
+    Step { ticks: LeU32 },
+}
+
+impl CommandPayload {
+    fn tag(&self) -> u32 {
+        match self {
+            Self::NodeAdd { .. } => 0,
+            Self::NodeRemove { .. } => 1,
+            Self::SetParam { .. } => 2,
+            Self::Link { .. } => 3,
+            Self::Unlink { .. } => 4,
+            Self::Step { .. } => 5,
+        }
+    }
+}
+
+impl Serialize for CommandPayload {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // postcard 对 tuple 不写长度，仅顺序输出各元素 → 判别式 LeU32 + 顺序字段
+        let mut tup = serializer.serialize_tuple(2)?;
+        tup.serialize_element(&LeU32::new(self.tag()))?;
+        match self {
+            Self::NodeAdd { kind, params } => {
+                tup.serialize_element(kind)?;
+                tup.serialize_element(params)?;
+            }
+            Self::NodeRemove { node_id } => {
+                tup.serialize_element(node_id)?;
+            }
+            Self::SetParam { node_id, key, value } => {
+                tup.serialize_element(node_id)?;
+                tup.serialize_element(key)?;
+                tup.serialize_element(value)?;
+            }
+            Self::Link { from_node, from_port, to_node, to_port } => {
+                tup.serialize_element(from_node)?;
+                tup.serialize_element(from_port)?;
+                tup.serialize_element(to_node)?;
+                tup.serialize_element(to_port)?;
+            }
+            Self::Unlink { link_id } => {
+                tup.serialize_element(link_id)?;
+            }
+            Self::Step { ticks } => {
+                tup.serialize_element(ticks)?;
+            }
+        }
+        tup.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for CommandPayload {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PayloadVisitor;
+        impl<'de> Visitor<'de> for PayloadVisitor {
+            type Value = CommandPayload;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                write!(f, "CommandPayload discriminant + fields")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                fn need<'de, T: Deserialize<'de>, A: SeqAccess<'de>>(
+                    seq: &mut A,
+                    v: &PayloadVisitor,
+                ) -> Result<T, A::Error> {
+                    seq.next_element::<T>()?
+                        .ok_or_else(|| de::Error::invalid_length(0, v))
+                }
+                let tag = need::<LeU32, A>(&mut seq, &self)?.value();
+                match tag {
+                    0 => Ok(CommandPayload::NodeAdd {
+                        kind: need(&mut seq, &self)?,
+                        params: need(&mut seq, &self)?,
+                    }),
+                    1 => Ok(CommandPayload::NodeRemove { node_id: need(&mut seq, &self)? }),
+                    2 => Ok(CommandPayload::SetParam {
+                        node_id: need(&mut seq, &self)?,
+                        key: need(&mut seq, &self)?,
+                        value: need(&mut seq, &self)?,
+                    }),
+                    3 => Ok(CommandPayload::Link {
+                        from_node: need(&mut seq, &self)?,
+                        from_port: need(&mut seq, &self)?,
+                        to_node: need(&mut seq, &self)?,
+                        to_port: need(&mut seq, &self)?,
+                    }),
+                    4 => Ok(CommandPayload::Unlink { link_id: need(&mut seq, &self)? }),
+                    5 => Ok(CommandPayload::Step { ticks: need(&mut seq, &self)? }),
+                    _ => Err(de::Error::custom("unknown CommandPayload tag")),
+                }
+            }
+        }
+        deserializer.deserialize_tuple(usize::MAX, PayloadVisitor)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Command {
+    pub cmd_id: CmdId,
+    pub kind: CommandKind,
+    pub payload: CommandPayload,
+    pub status: CommandStatus,
+    pub enqueue_tick: LeU64,
+    pub cost: Cost,
+}
+
+impl Command {
+    pub fn kind_of(payload: &CommandPayload) -> CommandKind {
+        match payload {
+            CommandPayload::NodeAdd { .. } => CommandKind::NodeAdd,
+            CommandPayload::NodeRemove { .. } => CommandKind::NodeRemove,
+            CommandPayload::SetParam { .. } => CommandKind::SetParam,
+            CommandPayload::Link { .. } => CommandKind::Link,
+            CommandPayload::Unlink { .. } => CommandKind::Unlink,
+            CommandPayload::Step { .. } => CommandKind::Step,
+        }
+    }
+    pub fn new(cmd_id: CmdId, kind: CommandKind, payload: CommandPayload, enqueue_tick: LeU64, cost: u32) -> Self {
+        Self {
+            cmd_id,
+            kind,
+            payload,
+            status: CommandStatus::Pending,
+            enqueue_tick,
+            cost: LeU32::new(cost),
+        }
+    }
+    pub fn base_cost(kind: CommandKind, payload: &CommandPayload) -> u32 {
+        match kind {
+            CommandKind::NodeAdd => 10,
+            CommandKind::NodeRemove => 5,
+            CommandKind::SetParam => 1,
+            CommandKind::Link | CommandKind::Unlink => 2,
+            CommandKind::Step => match payload {
+                CommandPayload::Step { ticks } => ticks.value().saturating_mul(2).max(1),
+                _ => 1,
+            },
+        }
+    }
+}
+
+/// 因果事件（11 字段，落盘行式 JSON；chain_hash 由前序事件链接算出）。
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Event {
+    pub seq: LeU64,
+    pub event_type: EventType,
+    pub tick: LeU64,
+    pub cmd_ids: Vec<CmdId>,
+    pub input_digest: LogicalHash,
+    pub affected_nodes: Vec<NodeId>,
+    pub validate_result: ValidateResult,
+    pub hash_before: LogicalHash,
+    pub hash_after: LogicalHash,
+    pub restore_source_sid: Option<SnapshotId>,
+    pub chain_hash: LogicalHash,
+}
+
+/// chain_hash canonical 预映像（docs/28 §二 GH-E1/E2 锁定口径）。
+/// SEC-03：必须覆盖 Event 的全部 10 个非链字段（含 input_digest 与 restore_source_sid），
+/// 否则篡改这两字段后 verify 仍通过，破坏"篡改任一字段必检出"承诺。
+/// 字段声明序与 Event 定义一致：seq, event_type, tick, cmd_ids, input_digest,
+/// affected_nodes, validate_result, hash_before, hash_after, restore_source_sid。
+#[derive(Serialize)]
+pub struct EventWithoutChain<'a> {
+    pub seq: LeU64,
+    pub event_type: EventType,
+    pub tick: LeU64,
+    pub cmd_ids: &'a [CmdId],
+    pub input_digest: LogicalHash,
+    pub affected_nodes: &'a [NodeId],
+    pub validate_result: ValidateResult,
+    pub hash_before: LogicalHash,
+    pub hash_after: LogicalHash,
+    pub restore_source_sid: &'a Option<SnapshotId>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct GraphSnapshot {
+    pub nodes: BTreeMap<NodeId, Node>,
+    pub edges: BTreeMap<LinkId, Edge>,
+}
+
+/// SnapshotPayload 10 字段（docs/22 §8, docs/24 §2.2），缺一即回放漂移。
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct SnapshotPayload {
+    pub graph: GraphSnapshot,
+    pub components: BTreeMap<ModuleId, ComponentState>,
+    pub resources: BTreeMap<ResourceId, ResourceMeta>,
+    pub rng: RngState,
+    pub tick: LeU64,
+    pub eval_mode: EvalMode,
+    pub pending_commands: BTreeMap<CmdId, Command>,
+    pub schema_version: LeU32,
+    pub snapshot_id: SnapshotId,
+    pub logical_hash: LogicalHash,
+}
+
+/// 逻辑状态投影：哈希白名单唯一权威定义（docs/22 §6, docs/26 §2.1）。
+/// 严禁出现 value_cache / cache_fingerprint / components / resources / layout 等字段。
+#[derive(Serialize)]
+pub struct LogicalStateProjection {
+    pub nodes: BTreeMap<NodeId, NodeProjection>,
+    pub edges: BTreeMap<LinkId, EdgeProjection>,
+    pub eval_mode: LeU32,
+    pub rng_state: LeU64,
+    pub tick: LeU64,
+    pub pending: BTreeMap<CmdId, CommandProjection>,
+}
+
+#[derive(Serialize)]
+pub struct NodeProjection {
+    pub kind: LeU32,
+    pub params: BTreeMap<ParamName, LeI64>,
+    pub inputs: BTreeMap<PortName, LinkId>,
+}
+
+#[derive(Serialize)]
+pub struct EdgeProjection {
+    pub from_node: NodeId,
+    pub from_port: PortName,
+    pub to_node: NodeId,
+    pub to_port: PortName,
+}
+
+#[derive(Serialize)]
+pub struct CommandProjection {
+    pub kind: LeU32,
+    pub payload: CommandPayload,
+    pub status: LeU32,
+    pub enqueue_tick: LeU64,
+    pub cost: LeU32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::{CanonStr, LeI64};
+    #[test]
+    fn discriminant_lock() {
+        assert_eq!(NodeType::Const as u32, 0);
+        assert_eq!(NodeType::Add as u32, 1);
+        assert_eq!(NodeType::Sub as u32, 2);
+        assert_eq!(NodeType::Mul as u32, 3);
+        assert_eq!(NodeType::Neg as u32, 4);
+        assert_eq!(EvalMode::Edit as u32, 0);
+        assert_eq!(EvalMode::Sim as u32, 1);
+        assert_eq!(EvalMode::Render as u32, 2);
+        assert_eq!(CommandStatus::Pending as u32, 0);
+        assert_eq!(CommandStatus::Applied as u32, 1);
+        assert_eq!(CommandStatus::Rejected as u32, 2);
+        assert_eq!(CommandStatus::BudgetQueued as u32, 3);
+        assert_eq!(EventType::TxnApplied as u32, 0);
+        assert_eq!(EventType::TickHash as u32, 1);
+        assert_eq!(EventType::Restore as u32, 2);
+        assert_eq!(EventType::Validate as u32, 3);
+        assert_eq!(EventType::Rejected as u32, 4);
+        assert_eq!(EventType::Budget as u32, 5);
+        assert_eq!(CommandKind::NodeAdd as u32, 0);
+        assert_eq!(CommandKind::Step as u32, 5);
+        assert_eq!(ValidateResult::Pass as u32, 0);
+        assert_eq!(ValidateResult::Fail as u32, 1);
+    }
+    #[test]
+    fn logical_hash_hex_roundtrip() {
+        let raw = [0xabu8; 32];
+        let h = LogicalHash::from_bytes(raw);
+        assert_eq!(LogicalHash::from_hex(&h.to_hex()).unwrap(), h);
+        assert!(LogicalHash::from_hex("0x1234").is_err());
+    }
+    #[test]
+    fn command_payload_roundtrip() {
+        let mut params = BTreeMap::new();
+        params.insert(CanonStr::new("value"), LeI64::new(-7));
+        let p = CommandPayload::NodeAdd { kind: NodeType::Const, params };
+        let b = postcard::to_allocvec(&p).unwrap();
+        assert_eq!(postcard::from_bytes::<CommandPayload>(&b).unwrap(), p);
+    }
+}

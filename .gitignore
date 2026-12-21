@@ -1,0 +1,26 @@
+# —— Rust 构建产物 ——
+/target/
+**/*.rs.bk
+
+# —— VibeLoom 运行时状态（本地 world / 快照 / 事件日志）——
+.vibeloom/
+**/.vibeloom/
+*.vlsnap
+world.bin
+events.log
+
+# —— 本地备份 / 临时文件 ——
+/backups/
+*.tmp
+*.swp
+*~
+*.log
+
+# —— 本地环境文件（真实密钥不入库）——
+.env
+.env.*
+
+# —— 编辑器 / 系统 ——
+.DS_Store
+.idea/
+.vscode/

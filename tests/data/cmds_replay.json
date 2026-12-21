@@ -1,0 +1,4 @@
+[
+  {"kind":"node_add","type":"const","params":{"value":5}},
+  {"kind":"step","ticks":1}
+]

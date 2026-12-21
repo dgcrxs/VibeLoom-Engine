@@ -1,0 +1,13 @@
+[package]
+name = "vibeloom-contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+vibeloom-world.workspace = true
+vibeloom-eval.workspace = true
+serde.workspace = true
+postcard.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

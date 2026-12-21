@@ -1,0 +1,21 @@
+[package]
+name = "vloom"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vloom"
+path = "src/main.rs"
+
+[dependencies]
+vibeloom-world.workspace = true
+vibeloom-eval.workspace = true
+vibeloom-contract.workspace = true
+vibeloom-abi.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+postcard.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true

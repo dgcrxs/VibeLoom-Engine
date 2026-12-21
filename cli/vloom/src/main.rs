@@ -1,0 +1,215 @@
+//! vloom CLI：一命令 = 一契约调用（docs/26 §5）。
+mod commands;
+mod output;
+
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+#[derive(Parser, Debug)]
+#[command(name = "vloom", version = "0.1.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
+struct Cli {
+    /// World 工作区目录（缺省当前目录）
+    #[arg(long, global = true, default_value = ".")]
+    world: PathBuf,
+    /// 结构化 JSON 输出（默认）
+    #[arg(long, global = true)]
+    json: bool,
+    /// 人类可读排版
+    #[arg(long, global = true)]
+    pretty: bool,
+    /// RNG 初始种子（init 生效，纳入快照）
+    #[arg(long, global = true)]
+    seed: Option<i64>,
+    /// 覆盖命令预算上限（≤ 256）
+    #[arg(long, global = true)]
+    budget: Option<u32>,
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    /// 初始化空 World
+    Init,
+    /// 节点管理
+    Node {
+        #[command(subcommand)]
+        action: NodeCmd,
+    },
+    /// 建立依赖连线（入队）
+    Link {
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long)]
+        input: String,
+        #[arg(long, default_value = "out")]
+        from_port: String,
+    },
+    /// 移除依赖连线（入队）
+    Unlink {
+        #[arg(long)]
+        link: String,
+    },
+    /// 查看图结构（只读）
+    Graph {
+        #[arg(long, default_value = "json")]
+        format: String,
+    },
+    /// EDIT 增量求值
+    Eval {
+        #[arg(long)]
+        node: Option<String>,
+    },
+    /// SIM 推进 N tick（N∈[1,5000]，ticks×2 计入预算成本 10000）
+    Step {
+        #[arg(long)]
+        ticks: u32,
+    },
+    /// 只读查询节点
+    Query {
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        target: String,
+    },
+    /// 输出当前逻辑哈希（只读）
+    Hash,
+    /// 纯函数不变量验证（只读）
+    Validate {
+        #[arg(long)]
+        rule: Option<String>,
+    },
+    /// 查看因果事件日志（只读）
+    Events {
+        #[arg(long, default_value_t = 0)]
+        since: u64,
+        #[arg(long, default_value_t = 50)]
+        limit: usize,
+    },
+    /// 因果审计（只读）
+    Audit {
+        #[arg(long)]
+        node: Option<String>,
+        #[arg(long)]
+        hash: Option<String>,
+    },
+    /// 快照管理
+    Snapshot {
+        #[command(subcommand)]
+        action: SnapshotCmd,
+    },
+    /// 命令序列回放
+    Replay {
+        #[arg(long)]
+        commands: PathBuf,
+        #[arg(long)]
+        to_hash: Option<String>,
+        #[arg(long)]
+        from_snapshot: Option<String>,
+    },
+    /// CI 确定性门禁
+    Verify {
+        #[arg(long)]
+        scenario: String,
+        #[arg(long)]
+        script: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum NodeCmd {
+    Add {
+        #[arg(long)]
+        r#type: String,
+        #[arg(long = "params")]
+        params: Vec<String>,
+    },
+    List {
+        #[arg(long)]
+        r#type: Option<String>,
+    },
+    Remove {
+        #[arg(long)]
+        id: String,
+    },
+    SetParam {
+        #[arg(long)]
+        id: String,
+        #[arg(long = "param")]
+        param: Vec<String>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SnapshotCmd {
+    Save { #[arg(long)] tag: String },
+    List,
+    Restore { #[arg(long)] id: String },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let root = cli.world.as_path();
+    let seed = cli.seed;
+    let budget = cli.budget;
+    let pretty = cli.pretty;
+
+    match cli.command {
+        Cmd::Init => commands::init::run(root, seed.unwrap_or(0), pretty),
+        Cmd::Node { action } => match action {
+            NodeCmd::Add { r#type, params } => {
+                commands::node::add(root, seed, budget, &r#type, &params, pretty)
+            }
+            NodeCmd::List { r#type } => {
+                commands::node::list(root, seed, budget, r#type.as_deref(), pretty)
+            }
+            NodeCmd::Remove { id } => commands::node::remove(root, seed, budget, &id, pretty),
+            NodeCmd::SetParam { id, param } => {
+                commands::node::set_param(root, seed, budget, &id, &param, pretty)
+            }
+        },
+        Cmd::Link { from, to, input, from_port } => {
+            commands::node::link(root, seed, budget, &from, &to, &input, &from_port, pretty)
+        }
+        Cmd::Unlink { link } => commands::node::unlink(root, seed, budget, &link, pretty),
+        Cmd::Graph { format } => commands::graph::graph(root, seed, budget, &format, pretty),
+        Cmd::Eval { node } => commands::graph::eval(root, seed, budget, node.as_deref(), pretty),
+        Cmd::Step { ticks } => commands::graph::step(root, seed, budget, ticks, pretty),
+        Cmd::Query { kind, target } => {
+            commands::graph::query(root, seed, budget, &kind, &target, pretty)
+        }
+        Cmd::Hash => commands::graph::hash(root, seed, budget, pretty),
+        Cmd::Validate { rule } => {
+            commands::node::validate(root, seed, budget, rule.as_deref(), pretty)
+        }
+        Cmd::Events { since, limit } => {
+            commands::graph::events(root, seed, budget, since, limit, pretty)
+        }
+        Cmd::Audit { node, hash } => {
+            commands::graph::audit(root, seed, budget, node.as_deref(), hash.as_deref(), pretty)
+        }
+        Cmd::Snapshot { action } => match action {
+            SnapshotCmd::Save { tag } => commands::snapshot::save(root, seed, budget, &tag, pretty),
+            SnapshotCmd::List => commands::snapshot::list(root, seed, budget, pretty),
+            SnapshotCmd::Restore { id } => commands::snapshot::restore(root, seed, budget, &id, pretty),
+        },
+        Cmd::Replay { commands, to_hash, .. } => commands::snapshot::replay(
+            root,
+            seed,
+            budget,
+            &commands,
+            to_hash.as_deref(),
+            pretty,
+        ),
+        Cmd::Verify { scenario, script } => commands::verify::run(
+            root,
+            seed,
+            budget,
+            &scenario,
+            script.as_deref(),
+            pretty,
+        ),
+    }
+}
