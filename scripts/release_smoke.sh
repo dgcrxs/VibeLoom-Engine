@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# scripts/release_smoke.sh —— VibeLoom v0.2.0 发布冒烟 / CI 硬门禁
+# scripts/release_smoke.sh —— VibeLoom v0.3.0 发布冒烟 / CI 硬门禁
 # 用法: ./scripts/release_smoke.sh [vloom二进制路径，默认 ./target/release/vloom]
 # 退出码: 0=GATE_PASS；非0=GATE_FAIL（可直接作 CI gate）
 #
-# v0.2.0 口径变更（docs/40 §6 / docs/44 §七-1，已登记）：
-#   `init` 默认 schema_version 1 → 2；GH-01/GH-04 属 v0.1(sv=1) 黄金值，
-#   本脚本用 `init --schema-version 1` 复现，另用默认 init 断言 GH-02。
+# 口径变更（docs/40 §6 → docs/52 §八，已登记）：
+#   `init` 默认 schema_version 1 → 2 → 3；GH-01/GH-04 属 v0.1(sv=1)、GH-02 属 v0.2(sv=2)，
+#   本脚本用 `init --schema-version 1|2` 复现，默认 init 断言 GH-P3-00（sv=3）。
 set -euo pipefail
 
 BIN="${1:-./target/release/vloom}"
@@ -16,13 +16,18 @@ GHP201="0x8d95600ec253bd7f4b4baaae3bbdf951346039b8346a0cd3f2713730e0393e06"
 GHP202="0x8b4bb1f3fbb87636b6e69e91293728242fd0daefc05806b852d942709c71ea56"
 GHP203="0x291427c9dbcbc20b460a6418163b687c979d8f7cab55818be11407574164d15c"
 GHP204="0x482a5bd880700dff6825d9d2399b29cda342a9155cde7b57f3a8df21568a78b5"
+GHP300="0x316c5569c013dfe16bddf5ce78017ce0e305cdf2874441ab639eb803371c7274"
+GHP301="0xe1b31edfc6f6d83e66819a2a05a89e1ab055cb9352c54c139dde8b8bd610bf9c"
+GHP302="0x67df99196c1c2a70bb527e54ac5a0a3787f4df6541fa4792df523406d8bd75ae"
+GHP303="0xf56d8f5487e19270903902eb0f4c6f2a21b9dc73bf52cf3af892dfceb11f58b5"
+GHP304="0xc8c6d5fc55683d954508bc08a6322b2453f98580d5024b79549470f2a04fffee"
 W="$(mktemp -d /tmp/vloom_smoke.XXXXXX)"
 trap 'rm -rf "$W"' EXIT
 
 fail() { echo "GATE_FAIL: $*" >&2; exit 1; }
 
 [ -x "$BIN" ] || fail "binary not found or not executable: $BIN"
-"$BIN" --version | grep -q '0.2.0' || fail "version mismatch (expect 0.2.0)"
+"$BIN" --version | grep -q '0.3.0' || fail "version mismatch (expect 0.3.0)"
 
 # 1) init --schema-version 1 -> GH-01（v0.1 黄金值回归）
 W1="$W/v1"; mkdir -p "$W1"
@@ -52,10 +57,10 @@ echo "$out" | grep -q '"passed":true' || fail "verify passed!=true: $out"
 after="$(sha256sum "$W1/.vibeloom/world.bin" | awk '{print $1}')"
 [ "$before" = "$after" ] || fail "verify mutated world.bin (non-deterministic side effect)"
 
-# 7) P2 冒烟：默认 init（sv=2）→ GH-02；5 节点 + 规则 → GH-P2-01/02/03/04
+# 7) P2 冒烟：init --schema-version 2 → GH-02；5 节点 + 规则 → GH-P2-01/02/03/04
 W2="$W/v2"; mkdir -p "$W2"
-out="$("$BIN" init --world "$W2" --seed 0 --json)"
-echo "$out" | grep -q "$GH02" || fail "GH-02 mismatch (default sv=2): $out"
+out="$("$BIN" init --world "$W2" --seed 0 --schema-version 2 --json)"
+echo "$out" | grep -q "$GH02" || fail "GH-02 mismatch (--schema-version 2): $out"
 "$BIN" node add --world "$W2" --type box   --params x=0    --params y=0   --params z=0   --params sx=1000 --params sy=1000 --params sz=200   --json >/dev/null
 "$BIN" node add --world "$W2" --type box   --params x=1000 --params y=0   --params z=0   --params sx=1000 --params sy=1000 --params sz=400   --json >/dev/null
 "$BIN" node add --world "$W2" --type actor --params radius=200 --params height=800 --params x=500 --params y=500 --params z=200           --json >/dev/null
@@ -82,4 +87,44 @@ echo "$out" | grep -q '"passed":true' || fail "verify p2-cross-domain passed!=tr
 after="$(sha256sum "$W2/.vibeloom/world.bin" | awk '{print $1}')"
 [ "$before" = "$after" ] || fail "verify p2-cross-domain mutated world.bin"
 
-echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 matched, validate OK, verify both scenarios passed, zero side-effect)"
+# 9) P3 冒烟：默认 init（sv=3）→ GH-P3-00；7 节点 + 3 边 → export GH-P3-01~04；verify p3 硬门禁
+W3="$W/v3"; mkdir -p "$W3"
+out="$("$BIN" init --world "$W3" --seed 0 --json)"
+echo "$out" | grep -q "$GHP300" || fail "GH-P3-00 mismatch (default sv=3): $out"
+"$BIN" node add --world "$W3" --type box        --params x=0    --params y=0    --params z=0    --params sx=1000 --params sy=1000 --params sz=200                             --json >/dev/null
+"$BIN" node add --world "$W3" --type actor      --params radius=200 --params height=800 --params x=500 --params y=500 --params z=200                                         --json >/dev/null
+"$BIN" node add --world "$W3" --type goal       --params x=300  --params y=300  --params z=200  --params sx=400  --params sy=400  --params sz=100 --params horizon=3           --json >/dev/null
+"$BIN" node add --world "$W3" --type camera     --params x=2000 --params y=500  --params z=1200 --params tx=500 --params ty=500 --params tz=200 --params far=4000 --params half_span=3000 --json >/dev/null
+"$BIN" node add --world "$W3" --type keyframe   --params t=0    --params x=2000 --params y=500  --params z=1200 --params tx=500 --params ty=500 --params tz=200              --json >/dev/null
+"$BIN" node add --world "$W3" --type keyframe   --params t=200  --params x=2000 --params y=2400 --params z=1200 --params tx=500 --params ty=2400 --params tz=200             --json >/dev/null
+"$BIN" node add --world "$W3" --type compositor --params w=640  --params h=360  --params frames=3 --params t0=0 --params dt=100                                               --json >/dev/null
+"$BIN" step --world "$W3" --ticks 1 --json >/dev/null
+"$BIN" link --world "$W3" --from n4 --to n5 --input camera --json >/dev/null
+"$BIN" link --world "$W3" --from n4 --to n6 --input camera --json >/dev/null
+"$BIN" link --world "$W3" --from n4 --to n7 --input camera --json >/dev/null
+"$BIN" step --world "$W3" --ticks 1 --json >/dev/null
+# CLI 分次提交的 link 由事件派生 cmd 序号（c8/c9/c10）→ 应用序按 CmdId 字节序（c10<c8<c9），
+# 故边 id 与自包含场景不同 → CLI 侧断言形状/确定性/零污染，绝对黄金值由 verify 自包含场景断言（docs/56 D-04）。
+out="$("$BIN" export --world "$W3" --compositor n7 --out "$W/p3a.json" --json)"
+echo "$out" | grep -q '"code":"EXPORT_OK"' || fail "export not EXPORT_OK: $out"
+echo "$out" | grep -q '"frames":3' || fail "export frames!=3: $out"
+out2="$("$BIN" export --world "$W3" --compositor n7 --out "$W/p3b.json" --json)"
+cmp -s "$W/p3a.json" "$W/p3b.json" || fail "两次 export 字节不同"
+echo "$out" | grep -q '"seq_hash":"' || fail "export missing seq_hash: $out"
+echo "$out2" | grep -q "$(printf '%s' "$out" | sed -E 's/.*"seq_hash":"(0x[0-9a-f]+)".*/\1/')" || fail "两次 export seq_hash 不同"
+out="$("$BIN" frame --world "$W3" --compositor n7 --at 100 --json)"
+echo "$out" | grep -q '"code":"FRAME_OK"' || fail "frame not FRAME_OK: $out"
+echo "$out" | grep -q '"eye":\[2000,1450,1200\]' || fail "frame(at=100) eye mismatch: $out"
+out="$("$BIN" validate --world "$W3" --json)"
+echo "$out" | grep -q '"code":"VALIDATE_OK"' || fail "P3 validate not OK: $out"
+echo "$out" | grep -q '"all_passed":true' || fail "P3 validate not all_passed: $out"
+before="$(sha256sum "$W3/.vibeloom/world.bin" | awk '{print $1}')"
+out="$("$BIN" verify --world "$W3" --scenario p3-timeline-video --json)"
+echo "$out" | grep -q '"passed":true' || fail "verify p3-timeline-video passed!=true: $out"
+for g in "$GHP301" "$GHP302" "$GHP303" "$GHP304"; do
+  echo "$out" | grep -q "$g" || fail "verify p3-timeline-video 缺黄金值 $g: $out"
+done
+after="$(sha256sum "$W3/.vibeloom/world.bin" | awk '{print $1}')"
+[ "$before" = "$after" ] || fail "verify p3-timeline-video mutated world.bin"
+
+echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 + GH-P3-00..04 matched, validate OK, verify all scenarios passed, zero side-effect)"

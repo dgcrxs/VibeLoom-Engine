@@ -3,6 +3,7 @@ members = [
   "engine/vibeloom-geom",
   "engine/vibeloom-game",
   "engine/vibeloom-world",
+  "engine/vibeloom-video",
   "engine/vibeloom-eval",
   "engine/vibeloom-contract",
   "engine/vibeloom-abi",
@@ -12,7 +13,7 @@ resolver = "2"
 
 [workspace.package]
 edition = "2021"
-version = "0.2.0"
+version = "0.3.0"
 license = "Apache-2.0"
 
 [workspace.dependencies]
@@ -26,6 +27,7 @@ anyhow = "1.0"
 vibeloom-geom = { path = "engine/vibeloom-geom" }
 vibeloom-game = { path = "engine/vibeloom-game" }
 vibeloom-world = { path = "engine/vibeloom-world" }
+vibeloom-video = { path = "engine/vibeloom-video" }
 vibeloom-eval = { path = "engine/vibeloom-eval" }
 vibeloom-contract = { path = "engine/vibeloom-contract" }
 vibeloom-abi = { path = "engine/vibeloom-abi" }

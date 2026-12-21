@@ -178,8 +178,8 @@ impl World {
     }
 
     /// 从快照 payload 构造临时 World（失败不触碰原 World）。
-    /// 版本准入（docs/42 §4.2-2）：`schema_version ∉ {1,2}` 或 `sv==1` 且含 disc 5..8
-    /// → `ERR_SCHEMA_VERSION_UNSUPPORTED`（先于任何状态构造/哈希比对）。
+    /// 版本准入（docs/52 §八三档）：`schema_version ∉ {1,2,3}`、`sv==1` 且含 P2/P3 节点、
+    /// `sv==2` 且含 P3 节点 → `ERR_SCHEMA_VERSION_UNSUPPORTED`（先于任何状态构造/哈希比对）。
     pub fn from_payload(payload: &SnapshotPayload) -> Result<Self, crate::error::VlimoError> {
         check_schema_version(
             payload.schema_version.value(),
@@ -234,12 +234,20 @@ impl World {
     pub fn has_p2_nodes(&self) -> bool {
         self.nodes.values().any(|n| n.kind.is_p2())
     }
+
+    /// 单一判定源（docs/54 §2.2）：世界是否含**已应用** P3 节点（disc 9..11）。
+    /// 与 `has_p2_nodes` 同源口径：只看 `world.nodes`，`pending_commands` 未应用不计。
+    pub fn has_p3_nodes(&self) -> bool {
+        self.nodes.values().any(|n| n.kind.is_p3())
+    }
 }
 
-/// 支持的 `schema_version` 集合 = {1, 2}（docs/42 §4.1，唯一权威）。
-pub const SCHEMA_VERSION_SUPPORTED: [u32; 2] = [1, 2];
+/// 支持的 `schema_version` 集合 = {1, 2, 3}（docs/52 §八，唯一权威）。
+pub const SCHEMA_VERSION_SUPPORTED: [u32; 3] = [1, 2, 3];
 
-/// 校验 schema 版本准入（加载 / 快照 / 跨版本）：越界或 sv=1 含 P2 节点 → `ERR_SCHEMA_VERSION_UNSUPPORTED`。
+/// 校验 schema 版本准入（加载 / 快照 / 跨版本）三档（docs/52 §八）：
+/// ① `sv ∉ {1,2,3}` → 拒；② `sv == 1` 且含 P2 或 P3 节点 → 拒；
+/// ③ `sv == 2` 且含 P3 节点 → 拒。一律 `ERR_SCHEMA_VERSION_UNSUPPORTED`。
 pub fn check_schema_version(
     schema_version: u32,
     nodes: impl Iterator<Item = NodeType>,
@@ -247,7 +255,11 @@ pub fn check_schema_version(
     if !SCHEMA_VERSION_SUPPORTED.contains(&schema_version) {
         return Err(crate::error::VlimoError::SchemaVersionUnsupported);
     }
-    if schema_version == 1 && nodes.into_iter().any(|k| k.is_p2()) {
+    let kinds: Vec<NodeType> = nodes.collect();
+    if schema_version == 1 && kinds.iter().any(|k| k.is_p2() || k.is_p3()) {
+        return Err(crate::error::VlimoError::SchemaVersionUnsupported);
+    }
+    if schema_version == 2 && kinds.iter().any(|k| k.is_p3()) {
         return Err(crate::error::VlimoError::SchemaVersionUnsupported);
     }
     Ok(())

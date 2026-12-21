@@ -7,12 +7,13 @@ use crate::world::World;
 use std::collections::BTreeSet;
 
 /// 校验命令语义（入队前与 tick 提交时二次校验共用）。
-/// P2 追加两处：① `schema_version` 准入（disc 5..8 仅 sv==2）；② 参数键集合闭合 + 单键约束。
+/// P3 口径：① `schema_version` 准入为**单调版本阶**（`sv < kind.min_schema_version()`，
+/// docs/52 A-52-02：sv=1 拒 5..11、sv=2 拒 9..11、sv=3 允许 0..11）；② 参数键集合闭合 + 单键约束。
 pub fn validate_command(world: &World, payload: &CommandPayload) -> Result<(), VlimoError> {
     match payload {
         CommandPayload::NodeAdd { kind, params } => {
-            // 版本准入：P2 节点仅允许在 schema_version == 2 的 World 入队（docs/42 §4.2-3）
-            if kind.is_p2() && world.schema_version.value() != 2 {
+            // 版本准入（docs/52 §八，唯一判定源 min_schema_version）
+            if world.schema_version.value() < kind.min_schema_version() {
                 return Err(VlimoError::SchemaVersionUnsupported);
             }
             NodeType::validate_params(*kind, params)

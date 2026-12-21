@@ -1,7 +1,8 @@
-//! 验证面：纯函数断言，任意 tick 可调、零副作用（docs/26 §4.3, docs/43 §2.2/§三）。
+//! 验证面：纯函数断言，任意 tick 可调、零副作用（docs/26 §4.3, docs/43 §2.2/§三, docs/54 §二.2/§三）。
 //!
 //! - 规则集**条件扩展**：`validate`（不带规则名）恒跑 v0.1 三条；**当且仅当**
-//!   `World::has_p2_nodes()`（已应用节点，单一判定源 docs/45 C-02）时追加 SQ-01~04（共 7 条）。
+//!   `World::has_p2_nodes()`（已应用节点，单一判定源 docs/45 C-02）时追加 SQ-01~04；
+//!   **当且仅当** `World::has_p3_nodes()`（docs/54 §2.2）时再追加 SQ-05~08（最多 11 条）。
 //! - 显式 `--rule <SQ-xx>` 无条件执行；世界无 P2 节点 → `FAIL("not_applicable")`（不报错）。
 //! - 未知规则名 → `ERR_SCHEMA_INVALID`（与 v0.1 一致）。
 //! - **不写事件**（保持纯函数、事件条数不变，docs/41 A-41-02）。
@@ -24,6 +25,8 @@ pub trait ValidationApi {
 pub const RULES_V01: &[&str] = &["acyclic", "no_dangling_port", "no_detached_state"];
 /// P2 跨域不变量四条（顺序固定）。
 pub const RULES_P2: &[&str] = &["reach_goal", "actor_supported", "no_penetration", "goal_grounded"];
+/// P3 时间轴/视频不变量四条（顺序固定，docs/54 §2.2）。
+pub const RULES_P3: &[&str] = &["camera_clear", "camera_track_clear", "keyframe_monotonic", "view_target_framed"];
 /// 兼容别名（等价于 `RULES_V01`）。
 pub const RULES: &[&str] = RULES_V01;
 
@@ -60,6 +63,35 @@ impl Validator {
                     (ValidateResult::Fail, Some(CanonStr::new("not_applicable")))
                 } else {
                     outcome_of(checks::goal_grounded(world))
+                }
+            }
+            // ---- P3 不变量（SQ-05~08）：无 P3 节点 → FAIL("not_applicable")（不报错） ----
+            "camera_clear" => {
+                if !world.has_p3_nodes() {
+                    (ValidateResult::Fail, Some(CanonStr::new("not_applicable")))
+                } else {
+                    outcome_of_video(vibeloom_video::checks::camera_clear(world))
+                }
+            }
+            "camera_track_clear" => {
+                if !world.has_p3_nodes() {
+                    (ValidateResult::Fail, Some(CanonStr::new("not_applicable")))
+                } else {
+                    outcome_of_video(vibeloom_video::checks::camera_track_clear(world))
+                }
+            }
+            "keyframe_monotonic" => {
+                if !world.has_p3_nodes() {
+                    (ValidateResult::Fail, Some(CanonStr::new("not_applicable")))
+                } else {
+                    outcome_of_video(vibeloom_video::checks::keyframe_monotonic(world))
+                }
+            }
+            "view_target_framed" => {
+                if !world.has_p3_nodes() {
+                    (ValidateResult::Fail, Some(CanonStr::new("not_applicable")))
+                } else {
+                    outcome_of_video(vibeloom_video::checks::view_target_framed(world))
                 }
             }
             "acyclic" => {
@@ -118,6 +150,18 @@ impl Validator {
     }
 }
 
+/// P3 领域 check 结果适配（`vibeloom_video::checks::CheckOutcome` 与 game 同形但独立）。
+fn outcome_of_video(o: vibeloom_video::checks::CheckOutcome) -> (ValidateResult, Option<CanonStr>) {
+    if o.passed {
+        (ValidateResult::Pass, None)
+    } else {
+        (
+            ValidateResult::Fail,
+            Some(CanonStr::new(o.detail.as_deref().unwrap_or("unspecified"))),
+        )
+    }
+}
+
 fn outcome_of(o: vibeloom_game::CheckOutcome) -> (ValidateResult, Option<CanonStr>) {
     if o.passed {
         (ValidateResult::Pass, None)
@@ -131,12 +175,17 @@ fn outcome_of(o: vibeloom_game::CheckOutcome) -> (ValidateResult, Option<CanonSt
 
 impl ValidationApi for Validator {
     fn validate(world: &World) -> Result<Vec<ValidationResult>, VlimoError> {
-        let mut out = Vec::with_capacity(RULES_V01.len() + RULES_P2.len());
+        let mut out = Vec::with_capacity(RULES_V01.len() + RULES_P2.len() + RULES_P3.len());
         for r in RULES_V01 {
             out.push(Self::outcome(r, world)?);
         }
         if world.has_p2_nodes() {
             for r in RULES_P2 {
+                out.push(Self::outcome(r, world)?);
+            }
+        }
+        if world.has_p3_nodes() {
+            for r in RULES_P3 {
                 out.push(Self::outcome(r, world)?);
             }
         }

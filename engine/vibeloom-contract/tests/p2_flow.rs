@@ -41,8 +41,9 @@ fn tmp(name: &str) -> std::path::PathBuf {
 #[test]
 fn s_p2_01_full_flow() {
     let root = tmp("main");
-    let mut c = Contract::init(&root, 0).unwrap();
-    assert_eq!(c.world.schema_version.value(), 2, "init 默认 sv=2");
+    // P2 黄金值以显式 sv=2 复现（docs/52 §八：init 默认已升 3）
+    let mut c = Contract::init_with_schema_version(&root, 0, 2).unwrap();
+    assert_eq!(c.world.schema_version.value(), 2, "P2 场景固定 sv=2");
     assert_eq!(c.world.hash().to_hex(), GH_02);
 
     for p in [

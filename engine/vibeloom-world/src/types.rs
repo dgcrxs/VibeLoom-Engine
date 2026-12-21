@@ -141,7 +141,12 @@ macro_rules! code_enum {
     };
 }
 
-code_enum!(NodeType { Const = 0, Add = 1, Sub = 2, Mul = 3, Neg = 4, Box = 5, Actor = 6, MoveRule = 7, Goal = 8 });
+code_enum!(NodeType {
+    Const = 0, Add = 1, Sub = 2, Mul = 3, Neg = 4,
+    Box = 5, Actor = 6, MoveRule = 7, Goal = 8,
+    // P3 只追加 disc 9..11（docs/51 §二 / docs/52 §5.1）
+    Camera = 9, Keyframe = 10, Compositor = 11
+});
 code_enum!(EvalMode { Edit = 0, Sim = 1, Render = 2 });
 code_enum!(CommandKind { NodeAdd = 0, NodeRemove = 1, SetParam = 2, Link = 3, Unlink = 4, Step = 5 });
 code_enum!(CommandStatus { Pending = 0, Applied = 1, Rejected = 2, BudgetQueued = 3 });
@@ -170,6 +175,9 @@ impl NodeType {
             Self::Actor => "actor",
             Self::MoveRule => "move",
             Self::Goal => "goal",
+            Self::Camera => "camera",
+            Self::Keyframe => "keyframe",
+            Self::Compositor => "compositor",
         }
     }
 
@@ -186,6 +194,9 @@ impl NodeType {
             Self::Actor,
             Self::MoveRule,
             Self::Goal,
+            Self::Camera,
+            Self::Keyframe,
+            Self::Compositor,
         ] {
             if k.code_name() == low {
                 return Ok(k);
@@ -194,12 +205,29 @@ impl NodeType {
         Err(VlimoError::NodeTypeUnknown)
     }
 
-    /// P2 追加的节点类型（disc 5..8）：仅允许在 `schema_version == 2` 的 World 入队。
+    /// P2 追加的节点类型（disc 5..8）：**严禁**纳入 9..11（docs/51 §二 / R-P3-07）。
     pub fn is_p2(self) -> bool {
         matches!(self, Self::Box | Self::Actor | Self::MoveRule | Self::Goal)
     }
 
-    /// 节点参数精确键集合（docs/42 §3.1，全必填、无默认值、`LeI64`）。
+    /// P3 追加的节点类型（disc 9..11，docs/52 §5.1）。
+    pub fn is_p3(self) -> bool {
+        matches!(self, Self::Camera | Self::Keyframe | Self::Compositor)
+    }
+
+    /// 准入的 `min_schema_version` 单调阶（docs/52 A-52-02）：0..4→1、5..8→2、9..11→3。
+    /// 准入判定为 `world.schema_version < kind.min_schema_version()`（单一判定源）。
+    pub fn min_schema_version(self) -> u32 {
+        if self.is_p3() {
+            3
+        } else if self.is_p2() {
+            2
+        } else {
+            1
+        }
+    }
+
+    /// 节点参数精确键集合（docs/53 §3.1，全必填、无默认值、`LeI64`）。
     /// 语义序不等于编码序：`params` 为 `BTreeMap`，编码序按 UTF-8 字节序（docs/45 C-01）。
     pub fn param_names(self) -> &'static [&'static str] {
         match self {
@@ -209,6 +237,9 @@ impl NodeType {
             Self::Actor => &["radius", "height", "x", "y", "z"],
             Self::MoveRule => &["dx", "dy", "step_max", "fall_dz"],
             Self::Goal => &["x", "y", "z", "sx", "sy", "sz", "horizon"],
+            Self::Camera => &["x", "y", "z", "tx", "ty", "tz", "far", "half_span"],
+            Self::Keyframe => &["t", "x", "y", "z", "tx", "ty", "tz"],
+            Self::Compositor => &["w", "h", "frames", "t0", "dt"],
         }
     }
 
@@ -266,6 +297,39 @@ impl NodeType {
                     return Err(VlimoError::ParamType);
                 }
             }
+            // P3 Camera：far > 0, half_span > 0（docs/53 §3.1；无 near 平面，A-P3-04）
+            (NodeType::Camera, "far") | (NodeType::Camera, "half_span") => {
+                if v <= 0 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // P3 Keyframe：t >= 0
+            (NodeType::Keyframe, "t") => {
+                if v < 0 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // P3 Compositor：w,h ∈ [1,4096]；frames ∈ [1,120]；t0 ∈ [0,3_600_000]；dt ∈ [1,60_000]
+            (NodeType::Compositor, "w") | (NodeType::Compositor, "h") => {
+                if !(1..=4096).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Compositor, "frames") => {
+                if !(1..=120).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Compositor, "t0") => {
+                if !(0..=3_600_000).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Compositor, "dt") => {
+                if !(1..=60_000).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -278,6 +342,9 @@ impl NodeType {
             Self::Neg => &["a"],
             Self::Box | Self::Actor | Self::Goal => &[],
             Self::MoveRule => &["actor"],
+            // P3：Camera 无输入端口；Keyframe/Compositor 语义必填 `camera`（docs/53 §2.1）
+            Self::Camera => &[],
+            Self::Keyframe | Self::Compositor => &["camera"],
         }
     }
 }

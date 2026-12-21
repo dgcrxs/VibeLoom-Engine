@@ -8,6 +8,7 @@ license.workspace = true
 vibeloom-world.workspace = true
 vibeloom-geom.workspace = true
 vibeloom-game.workspace = true
+vibeloom-video.workspace = true
 serde.workspace = true
 postcard.workspace = true
 sha2.workspace = true

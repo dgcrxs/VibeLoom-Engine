@@ -1,12 +1,14 @@
-//! verify：CI 确定性硬门禁（docs/26 §5.18, docs/28 A-VERIFY）。
-//! 场景：`save-step-restore`（v0.1）、`replay`（v0.1）、`p2-cross-domain`（P2 硬门禁）。
+//! verify：CI 确定性硬门禁（docs/26 §5.18, docs/28 A-VERIFY, docs/54 §六）。
+//! 场景：`save-step-restore`（v0.1）、`replay`（v0.1）、`p2-cross-domain`（P2 硬门禁）、
+//! `p3-timeline-video`（P3 硬门禁：时间轴与视频求值，零污染 + 黄金值 + 11 条规则）。
 use crate::commands::open;
 use crate::output::{fail_data, fail_error, succeed};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 use vibeloom_contract::{
-    Contract, ReplayCommand, SemanticApi, SnapshotApi, ValidationApi, Validator, RULES_P2, RULES_V01,
+    CommandApi, Contract, FrameApi, ReplayCommand, SemanticApi, SnapshotApi, ValidationApi,
+    Validator, RULES_P2, RULES_P3, RULES_V01,
 };
 use vibeloom_world::{
     txn, CanonStr, CmdId, Command, CommandPayload, EventLog, LeI64, LeU32, LogicalHash, NodeId,
@@ -25,11 +27,21 @@ const GH_P2_02: &str = "0x8b4bb1f3fbb87636b6e69e91293728242fd0daefc05806b852d942
 const GH_P2_03: &str = "0x291427c9dbcbc20b460a6418163b687c979d8f7cab55818be11407574164d15c";
 const GH_P2_04: &str = "0x482a5bd880700dff6825d9d2399b29cda342a9155cde7b57f3a8df21568a78b5";
 
+/// P3 黄金值（`GH-P3-00~04`）：由**独立 Python 参考脚本** `scripts/gen_gh_p3.py` 按
+/// docs/51 §3.2 / docs/52 §七 公式与 §六 语义自算，并与 Rust 实测
+/// （`vibeloom-world --test golden_p3`、`vibeloom-video --test p3_video`）逐字符核对一致后回填。
+const GH_P3_00: &str = "0x316c5569c013dfe16bddf5ce78017ce0e305cdf2874441ab639eb803371c7274";
+const GH_P3_01: &str = "0xe1b31edfc6f6d83e66819a2a05a89e1ab055cb9352c54c139dde8b8bd610bf9c";
+const GH_P3_02: &str = "0x67df99196c1c2a70bb527e54ac5a0a3787f4df6541fa4792df523406d8bd75ae";
+const GH_P3_03: &str = "0xf56d8f5487e19270903902eb0f4c6f2a21b9dc73bf52cf3af892dfceb11f58b5";
+const GH_P3_04: &str = "0xc8c6d5fc55683d954508bc08a6322b2453f98580d5024b79549470f2a04fffee";
+
 pub fn run(root: &Path, seed: Option<i64>, budget: Option<u32>, scenario: &str, script: Option<&Path>, pretty: bool) -> ! {
     match scenario {
         "save-step-restore" => run_save_step_restore(root, seed, budget, pretty),
         "replay" => run_replay(root, seed, budget, script, pretty),
         "p2-cross-domain" => run_p2_cross_domain(pretty),
+        "p3-timeline-video" => run_p3_timeline_video(pretty),
         _ => fail_error(VlimoError::SchemaInvalid, pretty),
     }
 }
@@ -363,4 +375,405 @@ fn p2_cross_domain(tmp: &Path) -> Result<Value, P2Fail> {
         "actual": replay3.to_hex(),
         "per_tick_hash": per_tick,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// `verify --scenario p3-timeline-video`（docs/51 §六 / docs/54 §六）：
+// 自包含确定性场景 —— 独立临时目录 `temp_dir()/vloom_verify_p3_<pid>_timeline`，
+// 不读取、不修改 `--world`；结束（无论成败）清理。全程走契约面（非 CLI 子进程）。
+// 16 步断言：init → GH-P3-00；7 节点；3 边；H1；save；基线向量 B（7 项）；
+// export → GH-P3-01~04；B 零污染；二次 export 字节相同；frame 0/100/200 与黄金值一致；
+// frame 250 右端夹取；validate 恰 11 条全 PASS；负例 set-param(n5.t=400) → 精确 FAIL 集合；
+// restore → 帧哈希复原（DH-P3-04）。
+// ---------------------------------------------------------------------------
+
+enum P3Fail {
+    Hash { expected: String, actual: String },
+    Validate,
+    Err(VlimoError),
+}
+
+impl From<VlimoError> for P3Fail {
+    fn from(e: VlimoError) -> Self {
+        P3Fail::Err(e)
+    }
+}
+
+/// 复用既有 `expect_hash` 辅助（场景内哈希比对口径一致）。
+impl From<P2Fail> for P3Fail {
+    fn from(e: P2Fail) -> Self {
+        match e {
+            P2Fail::Hash { expected, actual } => P3Fail::Hash { expected, actual },
+            P2Fail::Validate => P3Fail::Validate,
+            P2Fail::Err(e) => P3Fail::Err(e),
+        }
+    }
+}
+
+/// 零污染基线向量（docs/51 §六 步 7，7 项）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Baseline {
+    world_bin_sha: String,
+    events_lines: usize,
+    hash: String,
+    tick: u64,
+    rng_state: u64,
+    pending: usize,
+    eval_mode: String,
+}
+
+fn capture_baseline(root: &Path, c: &Contract) -> Baseline {
+    use sha2::{Digest, Sha256};
+    let bin = std::fs::read(root.join(".vibeloom").join("world.bin")).unwrap_or_default();
+    let world_bin_sha = format!("{:x}", Sha256::digest(&bin));
+    let events = std::fs::read_to_string(root.join(".vibeloom").join("events.log")).unwrap_or_default();
+    let events_lines = events.lines().filter(|l| !l.trim().is_empty()).count();
+    Baseline {
+        world_bin_sha,
+        events_lines,
+        hash: c.world.hash().to_hex(),
+        tick: c.world.tick.value(),
+        rng_state: c.world.rng.state.value(),
+        pending: c.world.pending_commands.len(),
+        eval_mode: c.world.eval_mode.as_str().to_string(),
+    }
+}
+
+fn baseline_desc(b: &Baseline) -> String {
+    format!(
+        "world_bin_sha={};events_lines={};hash={};tick={};rng_state={};pending={};eval_mode={}",
+        b.world_bin_sha, b.events_lines, b.hash, b.tick, b.rng_state, b.pending, b.eval_mode
+    )
+}
+
+fn run_p3_timeline_video(pretty: bool) -> ! {
+    let tmp = std::env::temp_dir().join(format!(
+        "vloom_verify_p3_{}_timeline",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let outcome = p3_timeline_video(&tmp);
+    // ⑯ 清理临时目录（无论成功/失败）
+    let _ = std::fs::remove_dir_all(&tmp);
+    match outcome {
+        Ok(data) => succeed("REPLAY_MATCH", data, pretty),
+        Err(P3Fail::Hash { expected, actual }) => fail_data(
+            "HASH_MISMATCH",
+            "p3-timeline-video hash diverged",
+            json!({
+                "scenario": "p3-timeline-video",
+                "passed": false,
+                "expected": expected,
+                "actual": actual,
+            }),
+            6,
+            pretty,
+        ),
+        Err(P3Fail::Validate) => fail_data(
+            "VALIDATE_FAIL",
+            "p3-timeline-video validate rule set / rule result mismatch",
+            json!({ "scenario": "p3-timeline-video", "passed": false }),
+            4,
+            pretty,
+        ),
+        Err(P3Fail::Err(e)) => fail_error(e, pretty),
+    }
+}
+
+fn p3_timeline_video(tmp: &Path) -> Result<Value, P3Fail> {
+    // ① init(sv=3, seed=0) → hash == GH-P3-00；schema_version == 3
+    let mut c = Contract::init_with_schema_version(tmp, 0, 3)?;
+    expect_hash(c.world.hash(), GH_P3_00)?;
+    if c.world.schema_version.value() != 3 {
+        return Err(P3Fail::Validate);
+    }
+
+    // ② 提交 7 条 NodeAdd（序：n1→n7）→ 均 PENDING
+    let adds: Vec<CommandPayload> = vec![
+        CommandPayload::NodeAdd {
+            kind: NodeType::Box,
+            params: params_of(&[("x", 0), ("y", 0), ("z", 0), ("sx", 1000), ("sy", 1000), ("sz", 200)]),
+        },
+        CommandPayload::NodeAdd {
+            kind: NodeType::Actor,
+            params: params_of(&[("radius", 200), ("height", 800), ("x", 500), ("y", 500), ("z", 200)]),
+        },
+        CommandPayload::NodeAdd {
+            kind: NodeType::Goal,
+            params: params_of(&[
+                ("x", 300), ("y", 300), ("z", 200),
+                ("sx", 400), ("sy", 400), ("sz", 100), ("horizon", 3),
+            ]),
+        },
+        CommandPayload::NodeAdd {
+            kind: NodeType::Camera,
+            params: params_of(&[
+                ("x", 2000), ("y", 500), ("z", 1200),
+                ("tx", 500), ("ty", 500), ("tz", 200),
+                ("far", 4000), ("half_span", 3000),
+            ]),
+        },
+        CommandPayload::NodeAdd {
+            kind: NodeType::Keyframe,
+            params: params_of(&[
+                ("t", 0), ("x", 2000), ("y", 500), ("z", 1200),
+                ("tx", 500), ("ty", 500), ("tz", 200),
+            ]),
+        },
+        CommandPayload::NodeAdd {
+            kind: NodeType::Keyframe,
+            params: params_of(&[
+                ("t", 200), ("x", 2000), ("y", 2400), ("z", 1200),
+                ("tx", 500), ("ty", 2400), ("tz", 200),
+            ]),
+        },
+        CommandPayload::NodeAdd {
+            kind: NodeType::Compositor,
+            params: params_of(&[("w", 640), ("h", 360), ("frames", 3), ("t0", 0), ("dt", 100)]),
+        },
+    ];
+    for p in adds {
+        submit_pending(&mut c, p)?;
+    }
+    if !c.world.nodes.is_empty() {
+        return Err(P3Fail::Validate);
+    }
+
+    // ③ step 1（tick=1）：7 节点全部应用（无 MoveRule → 无规则步进）；记 H0
+    let h0 = step_one(&mut c)?;
+    if c.world.nodes.len() != 7 || c.world.tick.value() != 1 {
+        return Err(P3Fail::Validate);
+    }
+
+    // ④ 提交 3 条 Link（l1/l2/l3）→ 均 PENDING（图状态零变更）
+    for (to, port) in [("n5", "camera"), ("n6", "camera"), ("n7", "camera")] {
+        submit_pending(
+            &mut c,
+            CommandPayload::Link {
+                from_node: NodeId::new("n4"),
+                from_port: CanonStr::new("out"),
+                to_node: NodeId::new(to),
+                to_port: CanonStr::new(port),
+            },
+        )?;
+    }
+
+    // ⑤ step 1（tick=2）：3 边应用；记 H1（H1 ≠ H0）
+    let h1 = step_one(&mut c)?;
+    if h1 == h0 {
+        return Err(P3Fail::Hash {
+            expected: format!("!= {}", h0.to_hex()),
+            actual: h1.to_hex(),
+        });
+    }
+    if c.world.edges.len() != 3 {
+        return Err(P3Fail::Validate);
+    }
+
+    // ⑥ snapshot save("p3-base") → S0.hash == H1
+    let s0 = c.save(&CanonStr::new("p3-base"))?;
+    expect_hash(s0.hash, &h1.to_hex())?;
+
+    // ⑦ 取基线向量 B（7 项）
+    let b = capture_baseline(tmp, &c);
+
+    // ⑧ export(n7) → frames==3、frame_hashes == GH-P3-01~03、seq_hash == GH-P3-04、source_hash == H1
+    let seq = c.export_sequence(&NodeId::new("n7"))?;
+    if seq.frames != 3 || seq.source_hash != h1 {
+        return Err(P3Fail::Hash {
+            expected: h1.to_hex(),
+            actual: seq.source_hash.to_hex(),
+        });
+    }
+    let hashes: Vec<String> = seq.frame_hashes().iter().map(|h| h.to_hex()).collect();
+    let golden = vec![
+        GH_P3_01.to_string(),
+        GH_P3_02.to_string(),
+        GH_P3_03.to_string(),
+    ];
+    if hashes != golden {
+        return Err(P3Fail::Hash {
+            expected: golden.join(","),
+            actual: hashes.join(","),
+        });
+    }
+    if seq.seq_hash.to_hex() != GH_P3_04 {
+        return Err(P3Fail::Hash {
+            expected: GH_P3_04.to_string(),
+            actual: seq.seq_hash.to_hex(),
+        });
+    }
+    // 逐帧可见集合（docs/51 §六 表）
+    let expect_vis: [Vec<&str>; 3] = [vec!["n1"], vec!["n1"], vec![]];
+    for (i, v) in expect_vis.iter().enumerate() {
+        let got: Vec<&str> = seq.items[i].visible.iter().map(|n| n.as_str()).collect();
+        if got != *v {
+            return Err(P3Fail::Hash {
+                expected: format!("visible[{}]={:?}", i, v),
+                actual: format!("visible[{}]={:?}", i, got),
+            });
+        }
+    }
+
+    // ⑨ 比对基线 B（七项逐项相同 → 零污染硬断言）
+    let b_after = capture_baseline(tmp, &c);
+    if b_after != b {
+        return Err(P3Fail::Hash {
+            expected: baseline_desc(&b),
+            actual: baseline_desc(&b_after),
+        });
+    }
+
+    // ⑩ 二次独立 export（不同 --out）：两次导出字节完全相同
+    let text_a = vibeloom_contract::export_json(&seq, c.world.schema_version.value())?;
+    let seq2 = c.export_sequence(&NodeId::new("n7"))?;
+    let text_b = vibeloom_contract::export_json(&seq2, c.world.schema_version.value())?;
+    if text_a != text_b {
+        return Err(P3Fail::Hash {
+            expected: "两次 export_json 字节相同".to_string(),
+            actual: "字节不同".to_string(),
+        });
+    }
+    let out_a = tmp.join("export-a.json");
+    let out_b = tmp.join("export-b.json");
+    let bytes_a = crate::commands::frame::write_export_file(&out_a, &text_a)?;
+    let bytes_b = crate::commands::frame::write_export_file(&out_b, &text_b)?;
+    if bytes_a != bytes_b || std::fs::read(&out_a).ok() != std::fs::read(&out_b).ok() {
+        return Err(P3Fail::Hash {
+            expected: format!("bytes={bytes_a}"),
+            actual: format!("bytes={bytes_b}"),
+        });
+    }
+
+    // ⑪ frame(n7, at=0/100/200) → 与 §8 逐帧哈希/姿态一致；基线 B 仍不变
+    let frame_expect: [(i64, [i64; 3], [i64; 3], u32, &str); 3] = [
+        (0, [2000, 500, 1200], [500, 500, 200], 0, GH_P3_01),
+        (100, [2000, 1450, 1200], [500, 1450, 200], 0, GH_P3_02),
+        (200, [2000, 2400, 1200], [500, 2400, 200], 0, GH_P3_03),
+    ];
+    for (i, (t, eye, target, axis, gh)) in frame_expect.iter().enumerate() {
+        let f = c.frame_at(&NodeId::new("n7"), *t)?;
+        if f.frame_hash.to_hex() != *gh || f.t != *t {
+            return Err(P3Fail::Hash {
+                expected: gh.to_string(),
+                actual: f.frame_hash.to_hex(),
+            });
+        }
+        if f.eye != *eye || f.target != *target || f.axis != *axis {
+            return Err(P3Fail::Hash {
+                expected: format!("frame_hash={gh} eye/target/axis 与 docs/51 手算表一致"),
+                actual: format!("eye={:?} target={:?} axis={}", f.eye, f.target, f.axis),
+            });
+        }
+        // 单帧哈希 == 序列内对应帧哈希（FV-P3-06）
+        if f.frame_hash.to_hex() != hashes[i] {
+            return Err(P3Fail::Hash {
+                expected: hashes[i].clone(),
+                actual: f.frame_hash.to_hex(),
+            });
+        }
+        if capture_baseline(tmp, &c) != b {
+            return Err(P3Fail::Hash {
+                expected: baseline_desc(&b),
+                actual: baseline_desc(&capture_baseline(tmp, &c)),
+            });
+        }
+    }
+
+    // ⑫ frame(n7, at=250) → FRAME_OK、姿态 == n6（右端夹取）；基线 B 仍不变
+    let f250 = c.frame_at(&NodeId::new("n7"), 250)?;
+    if f250.eye != [2000, 2400, 1200] || f250.target != [500, 2400, 200] {
+        return Err(P3Fail::Hash {
+            expected: "eye=[2000,2400,1200] target=[500,2400,200] (右端夹取)".to_string(),
+            actual: format!("eye={:?} target={:?}", f250.eye, f250.target),
+        });
+    }
+    if capture_baseline(tmp, &c) != b {
+        return Err(P3Fail::Hash {
+            expected: baseline_desc(&b),
+            actual: baseline_desc(&capture_baseline(tmp, &c)),
+        });
+    }
+
+    // ⑬ validate → 恰 11 条，规则名序列 == RULES_V01 ∪ RULES_P2 ∪ RULES_P3，全 PASS
+    let rs = Validator::validate(&c.world)?;
+    let expected_rules: Vec<&str> = RULES_V01
+        .iter()
+        .chain(RULES_P2.iter())
+        .chain(RULES_P3.iter())
+        .copied()
+        .collect();
+    let names: Vec<&str> = rs.iter().map(|r| r.rule.as_str()).collect();
+    if names != expected_rules || rs.iter().any(|r| r.result != ValidateResult::Pass) {
+        return Err(P3Fail::Validate);
+    }
+
+    // ⑭ 负例：set-param(n5, t=400) → step 1（tick=3）→ validate FAIL 集合恰为
+    //    {keyframe_monotonic: "non_monotonic:n4:n6"}，其余 10 条 PASS
+    submit_pending(
+        &mut c,
+        CommandPayload::SetParam {
+            node_id: NodeId::new("n5"),
+            key: CanonStr::new("t"),
+            value: LeI64::new(400),
+        },
+    )?;
+    let _ = step_one(&mut c)?;
+    if c.world.tick.value() != 3 {
+        return Err(P3Fail::Validate);
+    }
+    let rs = Validator::validate(&c.world)?;
+    if rs.len() != 11 {
+        return Err(P3Fail::Validate);
+    }
+    let fails: Vec<(String, String)> = rs
+        .iter()
+        .filter(|r| r.result == ValidateResult::Fail)
+        .map(|r| {
+            (
+                r.rule.as_str().to_string(),
+                r.detail.as_ref().map(|d| d.as_str().to_string()).unwrap_or_default(),
+            )
+        })
+        .collect();
+    let pass_count = rs.iter().filter(|r| r.result == ValidateResult::Pass).count();
+    if fails != vec![("keyframe_monotonic".to_string(), "non_monotonic:n4:n6".to_string())]
+        || pass_count != 10
+    {
+        return Err(P3Fail::Validate);
+    }
+
+    // ⑮ restore(S0) → hash == H1；再 export(n7) → 帧哈希/序列哈希与 §8 相同（DH-P3-04）
+    let rr = c.restore(&s0.snapshot_id)?;
+    expect_hash(rr.hash, &h1.to_hex())?;
+    expect_hash(c.world.hash(), &h1.to_hex())?;
+    let seq3 = c.export_sequence(&NodeId::new("n7"))?;
+    let hashes3: Vec<String> = seq3.frame_hashes().iter().map(|h| h.to_hex()).collect();
+    if hashes3 != hashes || seq3.seq_hash.to_hex() != GH_P3_04 {
+        return Err(P3Fail::Hash {
+            expected: format!("{GH_P3_04} / {}", hashes.join(",")),
+            actual: format!("{} / {}", seq3.seq_hash.to_hex(), hashes3.join(",")),
+        });
+    }
+
+    Ok(json!({
+        "scenario": "p3-timeline-video",
+        "passed": true,
+        "expected": GH_P3_04,
+        "actual": seq3.seq_hash.to_hex(),
+        "frame_hashes": hashes,
+        "rules": rs.len(),
+    }))
+}
+
+/// 提交一条命令并要求 `PENDING`（P3 场景复用：7 NodeAdd + 3 Link + 1 SetParam）。
+fn submit_pending(c: &mut Contract, payload: CommandPayload) -> Result<(), P3Fail> {
+    let kind = Command::kind_of(&payload);
+    let cost = Command::base_cost(kind, &payload);
+    let cmd = txn::make_command(CmdId::new(""), payload, c.world.tick, cost);
+    let receipt = c.submit(cmd)?;
+    if receipt.status != vibeloom_world::CommandStatus::Pending {
+        return Err(P3Fail::Validate);
+    }
+    Ok(())
 }

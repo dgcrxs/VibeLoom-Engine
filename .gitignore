@@ -16,6 +16,10 @@ events.log
 *~
 *.log
 
+# —— Python 缓存残留（脚本工具）——
+__pycache__/
+*.pyc
+
 # —— 本地环境文件（真实密钥不入库）——
 .env
 .env.*

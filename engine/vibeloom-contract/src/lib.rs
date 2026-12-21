@@ -2,6 +2,7 @@
 //! CLI 一命令 = 一契约调用（docs/26）。
 pub mod budget;
 pub mod command;
+pub mod frame;
 pub mod query;
 pub mod semantic;
 pub mod snapshot_api;
@@ -9,11 +10,12 @@ pub mod validation;
 
 pub use budget::{Budget, BudgetPolicy, BUDGET_MAX_COMMANDS, BUDGET_MAX_COST};
 pub use command::{CmdReceipt, CommandApi};
+pub use frame::{export_json, ExportFile, ExportItem, FrameApi, FrameSequence, EXPORT_FORMAT_VERSION, EXPORT_KIND};
 pub use query::{AuditReport, AuditTarget, GraphFormat, GraphView, NodeView, QueryApi, StateSlice, ValueView};
 pub use semantic::{ActorState, ReachReport, SemanticApi};
 pub use snapshot_api::{parse_node_type, ReplayCommand, ReplayReceipt, RestoreReceipt, SnapshotApi, SnapshotReceipt};
 pub use validation::{
-    ValidationApi, ValidationResult, Validator, RULES, RULES_P2, RULES_V01,
+    ValidationApi, ValidationResult, Validator, RULES, RULES_P2, RULES_P3, RULES_V01,
 };
 
 use std::path::Path;
@@ -22,8 +24,8 @@ use vibeloom_world::{
     ValidateResult, VlimoError, World,
 };
 
-/// 新世界默认 `schema_version`（docs/40 §6：1 → 2 属已登记口径变更）。
-pub const DEFAULT_SCHEMA_VERSION: u32 = 2;
+/// 新世界默认 `schema_version`（docs/52 §八：1 → 2 → 3，属已登记口径变更）。
+pub const DEFAULT_SCHEMA_VERSION: u32 = 3;
 
 /// 契约对象：持有 World 主权状态 + 因果事件日志 + 快照存储 + 预算。
 pub struct Contract {
@@ -47,7 +49,7 @@ impl Contract {
         let world = if store.world_bin().exists() {
             store.load_world()?
         } else {
-            // 未初始化目录的隐式内存 World 按 schema_version = 2 构造（docs/42 §4.1），不落盘
+            // 未初始化目录的隐式内存 World 按 schema_version = 3 构造（docs/52 §八），不落盘
             let mut w = World::new(DEFAULT_SCHEMA_VERSION, seed);
             w.rng.state = LeU64::new(seed);
             w.recompute_hash();
@@ -67,12 +69,12 @@ impl Contract {
         Ok(Self { world, events, store, budget, no_persist: false })
     }
 
-    /// init：不得覆盖已存在 World（无 --force）。默认写入 `schema_version = 2`（docs/40 §6）。
+    /// init：不得覆盖已存在 World（无 --force）。默认写入 `schema_version = 3`（docs/52 §八）。
     pub fn init(root: impl Into<std::path::PathBuf>, seed: u64) -> Result<Self, VlimoError> {
         Self::init_with_schema_version(root, seed, DEFAULT_SCHEMA_VERSION)
     }
 
-    /// init（显式版本）：`schema_version ∈ {1,2}`，其余 → `ERR_SCHEMA_INVALID` 且不创建目录。
+    /// init（显式版本）：`schema_version ∈ {1,2,3}`，其余 → `ERR_SCHEMA_INVALID` 且不创建目录。
     pub fn init_with_schema_version(
         root: impl Into<std::path::PathBuf>,
         seed: u64,

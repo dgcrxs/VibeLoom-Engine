@@ -94,6 +94,27 @@ impl Aabb {
     pub fn center_y(&self) -> i128 {
         self.min[1] + (self.max[1] - self.min[1]) / 2
     }
+
+    /// 点严格落在**开区间**内部：三轴均 `min < p < max`（面/棱/角贴合不算内部）。
+    /// P3 新增（docs/51 §四 SQ-05 / docs/53 §九，纯追加谓词；既有谓词零改动）。
+    pub fn contains_point_open(&self, px: i128, py: i128, pz: i128) -> bool {
+        self.min[0] < px
+            && px < self.max[0]
+            && self.min[1] < py
+            && py < self.max[1]
+            && self.min[2] < pz
+            && pz < self.max[2]
+    }
+
+    /// 三轴中心 `[x + (sx>>1), y + (sy>>1), z + (sz>>1)]`（`>>1` 向下取整，i128 计算）。
+    /// P3 新增（Box 代表点，docs/51 §2.4 / docs/53 §九）；等价 `min + ((max-min) >> 1)`。
+    pub fn center_i128(&self) -> [i128; 3] {
+        [
+            self.min[0] + ((self.max[0] - self.min[0]) >> 1),
+            self.min[1] + ((self.max[1] - self.min[1]) >> 1),
+            self.min[2] + ((self.max[2] - self.min[2]) >> 1),
+        ]
+    }
 }
 
 /// 上台阶带（**闭右端**）：`z < top && top - z <= step_max`。
@@ -158,5 +179,22 @@ mod tests {
         assert_eq!(a.max, [700, 700, 1000]);
         assert_eq!(a.top(), 1000);
         assert_eq!(a.bottom(), 200);
+    }
+
+    /// P3 追加谓词：开区间点判定（面/棱/角贴合不算内部）与三轴中心 `x+(sx>>1)`。
+    #[test]
+    fn p3_open_point_and_center_i128() {
+        let b = Aabb::from_box(0, 0, 0, 1000, 1000, 200);
+        assert!(b.contains_point_open(500, 500, 100));
+        assert!(!b.contains_point_open(0, 500, 100), "x == min 贴合不算内部");
+        assert!(!b.contains_point_open(1000, 500, 100), "x == max 贴合不算内部");
+        assert!(!b.contains_point_open(500, 500, 200), "z == max 面贴合不算内部");
+        assert!(!b.contains_point_open(500, 500, 0));
+        // 中心：x + (sx>>1)
+        assert_eq!(b.center_i128(), [500, 500, 100]);
+        let odd = Aabb::from_box(0, 0, 0, 601, 401, 101);
+        assert_eq!(odd.center_i128(), [300, 200, 50], "sx>>1 向下取整");
+        let big = Aabb::from_box(i64::MAX as i128, 0, 0, 10, 10, 10);
+        assert_eq!(big.center_i128()[0], i64::MAX as i128 + 5);
     }
 }

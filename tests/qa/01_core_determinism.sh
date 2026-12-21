@@ -13,8 +13,9 @@ eq(){ if [ "$2" = "$3" ]; then ok "$1"; else no "$1 (expect=$2 actual=$3)"; fi; 
 hash_files(){ for f in "$1/.vibeloom/world.bin" "$1/.vibeloom/events.log"; do if [ -f "$f" ]; then sha256sum "$f"; else echo "NONE $f"; fi; done; }
 
 echo "########## 01 黄金值独立 CLI 复现（v0.1 口径：--schema-version 1） ##########"
-# 口径变更（docs/40 §6 / docs/44 §七-1）：init 默认 schema_version 1 → 2。
-# GH-01/GH-04 属 v0.1（sv=1）黄金值，回归时显式指定 --schema-version 1。
+# 口径变更（docs/40 §6 → docs/52 §八）：init 默认 schema_version 1 → 2 → 3。
+# GH-01/GH-04 属 v0.1（sv=1）黄金值、GH-02 属 v0.2（sv=2），回归时显式指定 --schema-version 1|2；
+# 默认 init 现为 sv=3 → GH-P3-00。
 D="$BASE/gh"; mkdir -p "$D"
 GH01=0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1
 GH02=0x19e525c1f2bcf1df50ab4a4af40180b0609e97465215af2a38b46bda77a3b984
@@ -22,8 +23,12 @@ GH04=0xfc4f7d7b00553235f3a5fb2bddf69e9f045b26e6f2e3c43713f882028e921782
 H_INIT=$($V --world "$D" init --schema-version 1 | jget "d['data']['hash']")
 eq "GH-01 空 World init (sv=1)" "$GH01" "$H_INIT"
 D2="$BASE/gh2"; mkdir -p "$D2"
-H_INIT2=$($V --world "$D2" init | jget "d['data']['hash']")
-eq "GH-02 空 World init 默认 sv=2" "$GH02" "$H_INIT2"
+H_INIT2=$($V --world "$D2" init --schema-version 2 | jget "d['data']['hash']")
+eq "GH-02 空 World init --schema-version 2" "$GH02" "$H_INIT2"
+D3="$BASE/gh3"; mkdir -p "$D3"
+GHP300=0x316c5569c013dfe16bddf5ce78017ce0e305cdf2874441ab639eb803371c7274
+H_INIT3=$($V --world "$D3" init | jget "d['data']['hash']")
+eq "GH-P3-00 空 World init 默认 sv=3" "$GHP300" "$H_INIT3"
 $V --world "$D" node add --type const --params value=5 >/dev/null
 H_STEP=$($V --world "$D" step --ticks 1 | jget "d['data']['final_hash']")
 eq "GH-04 n1=5 step1 final_hash" "$GH04" "$H_STEP"

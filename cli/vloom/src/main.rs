@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "vloom", version = "0.2.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
+#[command(name = "vloom", version = "0.3.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
 struct Cli {
     /// World 工作区目录（缺省当前目录）
     #[arg(long, global = true, default_value = ".")]
@@ -29,9 +29,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// 初始化空 World（默认 schema_version=2；`--schema-version 1` 复现 v0.1 GH-01）
+    /// 初始化空 World（默认 schema_version=3；`--schema-version 1|2` 复现 v0.1/v0.2 黄金值）
     Init {
-        #[arg(long = "schema-version", default_value_t = 2)]
+        #[arg(long = "schema-version", default_value_t = 3)]
         schema_version: u32,
     },
     /// 节点管理
@@ -111,6 +111,20 @@ enum Cmd {
         to_hash: Option<String>,
         #[arg(long)]
         from_snapshot: Option<String>,
+    },
+    /// 只读帧采样（P3）：`--compositor <id> --at <t_ms>`（t >= 0）
+    Frame {
+        #[arg(long)]
+        compositor: String,
+        #[arg(long)]
+        at: i64,
+    },
+    /// 只读序列导出（P3）：`--compositor <id> --out <file>`（原子写 + 读回校验）
+    Export {
+        #[arg(long)]
+        compositor: String,
+        #[arg(long)]
+        out: PathBuf,
     },
     /// CI 确定性门禁
     Verify {
@@ -208,6 +222,12 @@ fn main() {
             to_hash.as_deref(),
             pretty,
         ),
+        Cmd::Frame { compositor, at } => {
+            commands::frame::frame_cmd(root, seed, budget, &compositor, at, pretty)
+        }
+        Cmd::Export { compositor, out } => {
+            commands::frame::export_cmd(root, seed, budget, &compositor, &out, pretty)
+        }
         Cmd::Verify { scenario, script } => commands::verify::run(
             root,
             seed,

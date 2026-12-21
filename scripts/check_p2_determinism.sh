@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/check_p2_determinism.sh —— P2 确定性 / 领域纪律静态门禁（docs/44 §四）
+# scripts/check_p2_determinism.sh —— P2/P3 确定性 / 领域纪律静态门禁（docs/44 §四 / docs/55 §3.2）
 #
 # 检查项：
 #  1. 领域 crate 禁浮点（f32/f64/sqrt/powf/to_radians）
@@ -18,18 +18,23 @@ cd "$ROOT"
 P2_CRATES=(
   "engine/vibeloom-geom/src"
   "engine/vibeloom-game/src"
+  "engine/vibeloom-video/src"
 )
 
 FAIL=0
 hit() { echo "GATE_FAIL: $*" >&2; FAIL=1; }
 
-# 1) 禁浮点
-OUT="$(grep -rnE 'f32|f64|sqrt|powf|to_radians' engine/vibeloom-geom/src engine/vibeloom-game/src || true)"
+# 1) 禁浮点（P3 追加 vibeloom-video）
+OUT="$(grep -rnE 'f32|f64|sqrt|powf|to_radians|sin\(|cos\(' engine/vibeloom-geom/src engine/vibeloom-game/src engine/vibeloom-video/src || true)"
 [ -z "$OUT" ] || hit "领域 crate 出现浮点：$OUT"
 
 # 2) 禁状态
-OUT="$(grep -rnE '\bstatic\b|thread_local|lazy_static|OnceLock|Mutex|RwLock' engine/vibeloom-geom/src engine/vibeloom-game/src || true)"
+OUT="$(grep -rnE '\bstatic\b|thread_local|lazy_static|OnceLock|Mutex|RwLock' engine/vibeloom-geom/src engine/vibeloom-game/src engine/vibeloom-video/src || true)"
 [ -z "$OUT" ] || hit "领域 crate 出现全局/可变共享状态：$OUT"
+
+# 2b) 领域 crate 禁文件 IO 与哈希容器（docs/55 §3.2：vibeloom-video 只读观察者，无 std::fs）
+OUT="$(grep -rnE 'std::fs|File::|OpenOptions|fs::|HashMap|HashSet' engine/vibeloom-video/src engine/vibeloom-game/src || true)"
+[ -z "$OUT" ] || hit "领域 crate 出现文件 IO / 非确定容器：$OUT"
 
 # 3) 禁壁钟 / 随机 / 非确定容器
 OUT="$(grep -rnE 'SystemTime|Instant::now|thread_rng|HashMap|HashSet|UNIX_EPOCH' engine cli --include='*.rs' \
@@ -46,6 +51,14 @@ GEOM_DEPS="$(grep -vE '^[[:space:]]*(#|\[|name|version|edition|license|$)' engin
 
 GAME_DEPS="$(grep -nE 'vibeloom-(eval|contract|abi)|clap|anyhow' engine/vibeloom-game/Cargo.toml || true)"
 [ -z "$GAME_DEPS" ] || hit "vibeloom-game 依赖越界：$GAME_DEPS"
+
+# P3：vibeloom-video 依赖白名单（world + geom + serde/postcard/sha2），禁 eval/contract/game/abi/cli/serde_json
+VIDEO_DEPS="$(grep -nE 'vibeloom-(eval|contract|game|abi)|clap|anyhow|serde_json' engine/vibeloom-video/Cargo.toml || true)"
+[ -z "$VIDEO_DEPS" ] || hit "vibeloom-video 依赖越界：$VIDEO_DEPS"
+
+# P3：world 不得反向依赖 video（防环）
+WORLD_VIDEO_DEPS="$(grep -nE 'vibeloom-(video|game|eval|contract)' engine/vibeloom-world/Cargo.toml || true)"
+[ -z "$WORLD_VIDEO_DEPS" ] || hit "vibeloom-world 反向依赖：$WORLD_VIDEO_DEPS"
 
 # 5/6) 只读面与投影白名单
 bash scripts/check_no_mut_world.sh || FAIL=1

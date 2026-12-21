@@ -550,3 +550,54 @@ vloom verify --scenario save-step-restore && echo GATE_PASS
 
 `set-param` 入队后 `logical_hash` 随 `pending` 变化（投影白名单含 `pending`，与 §6.1 及 docs/30 §6.7-1 的 CL-01 一致）；
 故「`set-param` → hash 不变」的旧表述不适用于任何版本的世界，实际不变量是**图状态零变更**（详见 docs/46 C-07）。
+
+---
+
+## 八、v0.3.0-P3 追加黄金值 `GH-P3-00~04`（回填，禁止预填已遵守）
+
+> 追加说明（不改上文任何结论/数值）：P3 只追加 `NodeType` 判别式 9~11（`Camera`/`Keyframe`/`Compositor`）、
+> `vibeloom-video` 只读 crate、`FrameApi` 与 4 条不变量（SQ-05~08）；**世界哈希口径零改动**
+> （`DOMAIN_SEP` 17B、投影 6 字段、`NodeProjection` 3 字段、编码序全部不动），
+> 帧/序列哈希走**独立哈希域**（`VIBELOOM_FRAME_V1` 17B / `VIBELOOM_SEQ_V1` 15B，docs/52 A-52-01）。
+
+### 8.1 生成与双端一致
+
+- 逻辑哈希口径：§0.1 原样；`params` 编码序仍为 UTF-8 字节序（Camera `far,half_span,tx,ty,tz,x,y,z`；Keyframe `t,tx,ty,tz,x,y,z`；Compositor `dt,frames,h,t0,w`）。
+- 帧哈希口径（docs/51 §3.2 / docs/52 §七）：
+  `frame_hash = SHA256( b"VIBELOOM_FRAME_V1" ‖ sv:LeU32 ‖ postcard(FrameProjection) )`；
+  `seq_hash = SHA256( b"VIBELOOM_SEQ_V1" ‖ sv:LeU32 ‖ frames:LeU32 ‖ frame_hash[0] ‖ … )`。
+  `FrameProjection` 10 字段：`compositor, t, width, height, camera, eye[3], target[3], axis, visible[], source_hash`
+  （`[LeI64;3]` 定长无长度前缀；`axis` 为 `LeU32` 4B；**不含** `frame_hash`/index/路径/时间戳）。
+- 独立参考脚本：`scripts/gen_gh_p3.py`（纯公式 + 独立实现的姿态插值/视野锥自算，含 `div_euclid` 负数自检）；
+  Rust 侧：`engine/vibeloom-world/tests/golden_p3.rs`（GH-P3-00）、`engine/vibeloom-video/tests/p3_video.rs`（H1 + GH-P3-01~04 + 投影字节）、
+  `cli/vloom/src/commands/verify.rs`（场景内常量）。
+- 比对结果：`H1`、3 个 `frame_hash`、1 个 `seq_hash` 与脚本输出**逐字符一致**；帧 0 投影 127B / 帧 2 投影 121B 逐字节一致（详见 docs/56）。
+
+### 8.2 `GH-P3` 表
+
+| 场景 ID | 定义 | 值 |
+|---|---|---|
+| **GH-P3-00** | 空 World、`schema_version=3`、`rng=0`、`tick=0`、`eval_mode=Edit`、无节点/边/pending（`init` 默认） | `0x316c5569c013dfe16bddf5ce78017ce0e305cdf2874441ab639eb803371c7274` |
+| **GH-P3-01** | 场景 `H1`（7 节点 + `l1: n4.out→n5.camera`、`l2: n4.out→n6.camera`、`l3: n4.out→n7.camera`、tick=2）下 `frame(compositor=n7, at=0)` | `0xe1b31edfc6f6d83e66819a2a05a89e1ab055cb9352c54c139dde8b8bd610bf9c` |
+| **GH-P3-02** | 同上，`at=100` | `0x67df99196c1c2a70bb527e54ac5a0a3787f4df6541fa4792df523406d8bd75ae` |
+| **GH-P3-03** | 同上，`at=200` | `0xf56d8f5487e19270903902eb0f4c6f2a21b9dc73bf52cf3af892dfceb11f58b5` |
+| **GH-P3-04** | 同上，`export(n7)` 的 `seq_hash`（3 帧） | `0xc8c6d5fc55683d954508bc08a6322b2453f98580d5024b79549470f2a04fffee` |
+
+> 场景 `H1` 的世界哈希（内部量，供交叉校验）：`0x6dd462ca0873cc625e6846ebea11579606c8d5bc8510545331b47a9b051990d2`（投影 893B；7 节点 `n1`Box(0,0,0,1000,1000,200)、`n2`Actor(r200,h800,500,500,200)、`n3`Goal(300,300,200,400,400,100,horizon3)、`n4`Camera(2000,500,1200,500,500,200,far4000,half_span3000)、`n5`Keyframe(t=0,2000,500,1200,500,500,200)、`n6`Keyframe(t=200,2000,2400,1200,500,2400,200)、`n7`Compositor(640,360,3,0,100)）。
+> 逐帧期望：帧0 `eye=(2000,500,1200) target=(500,500,200) axis=0 visible=["n1"]`；帧1 `(2000,1450,1200)/(500,1450,200)/0/["n1"]`；帧2 `(2000,2400,1200)/(500,2400,200)/0/[]`。
+
+### 8.3 M-01 断言口径变更（已登记，docs/52 §八 / docs/55 §六）
+
+- `v0.3.0` 起 `vloom init` 默认写入 `schema_version = 3` → 空世界哈希为 **GH-P3-00**。
+- **GH-01**（sv=1）复现：`vloom init --schema-version 1`；**GH-02**（sv=2）复现：`vloom init --schema-version 2`；`GH-03~06`/`GH-E1,E2`/`GH-P2-01~04` **值不变**。
+- `docs/44 §7.3` 的 `M-01'` 行由本行**追加覆盖口径**（不改原行）：
+
+> M-01'' 更新行（追加，不覆盖原行）：| M-01'' | `init --schema-version 1` / `--schema-version 2` / `init` | hash=GH-01 / GH-02 / GH-P3-00 | v0.3.0 默认 sv=3 |
+
+### 8.4 备注（帧哈希与 `LinkId` 顺序）
+
+- 帧哈希含 `source_hash = world.hash()` → 帧哈希隐式锁定世界状态（含边 `LinkId`）。
+- 自包含 verify 场景（同进程连续提交）中 3 条 `link` 的 cmd 序号从 `c1` 起 → `l1→n5, l2→n6, l3→n7`（与 §8.2 定义一致）。
+- **CLI 分次提交**时 `link` 的 cmd 序号由事件派生（`bump_cmd_seq_from` → `c8/c9/c10`），
+  `BTreeMap<CmdId>` 字节序为 `c10 < c8 < c9` → 应用序为 `n7→n5→n6` → 边 id 不同 → 绝对帧哈希不同（docs/56 D-04）。
+  这是 v0.1 既有 `CmdId` 口径，本轮**不改**；黄金值以自包含场景为门禁。

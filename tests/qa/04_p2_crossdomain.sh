@@ -10,7 +10,7 @@ PASS=0; FAIL=0
 jget() { python3 -c "import sys,json;d=json.load(sys.stdin);print($1)" 2>/dev/null; }
 code() { $V "$@" 2>/dev/null | jget "d['code']"; }
 eq(){ if [ "$2" = "$3" ]; then echo "  [PASS] $1"; PASS=$((PASS+1)); else echo "  [FAIL] $1 (expect=$2 actual=$3)"; FAIL=$((FAIL+1)); fi; }
-mk(){ mkdir -p "$BASE/$1"; $V --world "$BASE/$1" init >/dev/null; }
+mk(){ mkdir -p "$BASE/$1"; $V --world "$BASE/$1" init --schema-version 2 >/dev/null; }
 
 GH02=0x19e525c1f2bcf1df50ab4a4af40180b0609e97465215af2a38b46bda77a3b984
 GHP201=0x8d95600ec253bd7f4b4baaae3bbdf951346039b8346a0cd3f2713730e0393e06
@@ -20,7 +20,7 @@ GHP204=0x482a5bd880700dff6825d9d2399b29cda342a9155cde7b57f3a8df21568a78b5
 
 echo "########## S-P2-01 全流程（docs/40 §4） ##########"
 D="$BASE/s-p2-01"; mkdir -p "$D"
-eq "① init 默认 sv=2 → GH-02" "$GH02" "$($V --world "$D" init | jget "d['data']['hash']")"
+eq "① init --schema-version 2 → GH-02" "$GH02" "$($V --world "$D" init --schema-version 2 | jget "d['data']['hash']")"
 $V --world "$D" node add --type box   --params x=0    --params y=0   --params z=0   --params sx=1000 --params sy=1000 --params sz=200 >/dev/null
 $V --world "$D" node add --type box   --params x=1000 --params y=0   --params z=0   --params sx=1000 --params sy=1000 --params sz=400 >/dev/null
 $V --world "$D" node add --type actor --params radius=200 --params height=800 --params x=500 --params y=500 --params z=200 >/dev/null
@@ -80,8 +80,9 @@ OUT=$($V --world "$D" node add --type box --params x=0 --params y=0 --params z=0
 eq "sv=1 加 box → ERR_SCHEMA_VERSION_UNSUPPORTED (exit 2)" "2,ERR_SCHEMA_VERSION_UNSUPPORTED" "$EC,$(printf '%s' "$OUT" | jget "d['code']")"
 eq "拒绝后 sv=1 世界 hash 不变" "0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1" "$($V --world "$D" hash | jget "d['data']['hash']")"
 D="$BASE/svbad"; mkdir -p "$D"
-OUT=$($V --world "$D" init --schema-version 3 2>/dev/null); EC=$?
-eq "init --schema-version 3 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" "$EC,$(printf '%s' "$OUT" | jget "d['code']")"
+# P3 口径（docs/52 §八）：支持集 {{1,2,3}}，越界取值改为 4
+OUT=$($V --world "$D" init --schema-version 4 2>/dev/null); EC=$?
+eq "init --schema-version 4 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" "$EC,$(printf '%s' "$OUT" | jget "d['code']")"
 if [ -d "$BASE/svbad/.vibeloom" ]; then echo "  [FAIL] 越界版本不应建目录"; FAIL=$((FAIL+1)); else echo "  [PASS] 越界版本未建目录"; PASS=$((PASS+1)); fi
 
 echo "########## 只读命令零副作用（FV-P2-05） ##########"

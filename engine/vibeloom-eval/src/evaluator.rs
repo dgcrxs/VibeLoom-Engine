@@ -52,6 +52,16 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
         vibeloom_world::NodeType::Goal => {
             Ok(Some(vibeloom_game::eval::goal_output(world, id)? as i128))
         }
+        // P3 三类节点（docs/52 §5.4）：输出只依赖自身 params，无跨节点/跨边依赖
+        vibeloom_world::NodeType::Camera => {
+            Ok(Some(vibeloom_video::eval::camera_output(&node.params)? as i128))
+        }
+        vibeloom_world::NodeType::Keyframe => {
+            Ok(Some(vibeloom_video::eval::keyframe_output(&node.params)? as i128))
+        }
+        vibeloom_world::NodeType::Compositor => {
+            Ok(Some(vibeloom_video::eval::compositor_output(&node.params)? as i128))
+        }
         kind => {
             let mut vals: BTreeMap<&str, i128> = BTreeMap::new();
             for port in kind.input_ports() {
