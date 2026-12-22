@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>织界 ◆ 场景预览（只读） · VibeLoom Read-only Scene Preview</title>
+  <link rel="stylesheet" href="./styles/tokens.css">
+  <link rel="stylesheet" href="./styles/app.css">
+</head>
+<body>
+  <!-- 单页五区块：P-01 加载区 / P-02 视口 / P-03 时间轴 / P-04 元信息 / P-05 状态与提示。
+       全部控件由 src/ui/components.js 以原生 DOM 方式装配；写类控件不渲染到 DOM。 -->
+  <div id="app" class="shell" role="application" aria-label="只读场景预览壳"></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

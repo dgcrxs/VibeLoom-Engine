@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 use vibeloom_contract::{
-    CommandApi, Contract, FrameApi, ReplayCommand, SemanticApi, SnapshotApi, ValidationApi,
-    Validator, RULES_P2, RULES_P3, RULES_V01,
+    scene_json, scene_svg_text, CommandApi, Contract, FrameApi, ObserveApi, ReplayCommand,
+    SemanticApi, SnapshotApi, ValidationApi, Validator, RULES_P2, RULES_P3, RULES_V01,
 };
 use vibeloom_world::{
     txn, CanonStr, CmdId, Command, CommandPayload, EventLog, LeI64, LeU32, LogicalHash, NodeId,
@@ -36,12 +36,23 @@ const GH_P3_02: &str = "0x67df99196c1c2a70bb527e54ac5a0a3787f4df6541fa4792df5234
 const GH_P3_03: &str = "0xf56d8f5487e19270903902eb0f4c6f2a21b9dc73bf52cf3af892dfceb11f58b5";
 const GH_P3_04: &str = "0xc8c6d5fc55683d954508bc08a6322b2453f98580d5024b79549470f2a04fffee";
 
+/// F4 黄金值（`GH-F4-00~02`）：由**独立 Python 参考脚本** `scripts/gen_gh_f4.py` 按
+/// docs/64 §6.1/§6.4、docs/65 §三/§五 公式自算，并与 Rust 实测/CLI preview 逐字符核对
+/// 一致后回填（禁预填、禁改公式凑值）。以 P3 `p3-timeline-video` H1 状态（7 节点+3 边，tick=2）为准。
+const GH_F4_H1_SOURCE_HASH: &str = "0x6dd462ca0873cc625e6846ebea11579606c8d5bc8510545331b47a9b051990d2";
+const GH_F4_00_SCENE_HASH: &str = "0xd8e09ca93540b3ea043e05d0a1947fad4464770df44a750767fd012180258bb3";
+const GH_F4_00_JSON_SHA256: &str = "0x332d8ee502272cab9a82d79d9d0b847903caf5fffc4a598ef6948322e84cc7d9";
+const GH_F4_01_FRAME_HASH: &str = "0x67df99196c1c2a70bb527e54ac5a0a3787f4df6541fa4792df523406d8bd75ae";
+const GH_F4_01_SCENE_HASH: &str = "0x51212913fe80f606c8184b8b49f868cfe90c9199812cfb53e1797a6bd2f0e428";
+const GH_F4_02_SVG_SHA256: &str = "0x6b7a72c8ddf324f9ddc982e16fe39b3bf9094ab63ca99ea5269fc017d7513771";
+
 pub fn run(root: &Path, seed: Option<i64>, budget: Option<u32>, scenario: &str, script: Option<&Path>, pretty: bool) -> ! {
     match scenario {
         "save-step-restore" => run_save_step_restore(root, seed, budget, pretty),
         "replay" => run_replay(root, seed, budget, script, pretty),
         "p2-cross-domain" => run_p2_cross_domain(pretty),
         "p3-timeline-video" => run_p3_timeline_video(pretty),
+        "f4-readonly-preview" => run_f4_readonly_preview(pretty),
         _ => fail_error(VlimoError::SchemaInvalid, pretty),
     }
 }
@@ -776,4 +787,224 @@ fn submit_pending(c: &mut Contract, payload: CommandPayload) -> Result<(), P3Fai
         return Err(P3Fail::Validate);
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// `verify --scenario f4-readonly-preview`（docs/62 §8.1 / docs/65 §9.1 / docs/66 §六）：
+// 自包含临时目录构造 H1 世界（不读写 --world），覆盖投影 → 五要素 → GH-F4-00~02
+// → 与 frame/export 交叉一致 → 7 项基线向量零污染 → 两次投影字节一致 → 负例 → 清理。
+// ---------------------------------------------------------------------------
+
+fn sha_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    "0x".to_string() + &format!("{:x}", Sha256::digest(bytes))
+}
+
+/// 零污染基线向量 B（7 项，含 events.log 内容哈希，AC-F4-16）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BaselineF4 {
+    world_bin_sha: String,
+    events_sha: String,
+    hash: String,
+    tick: u64,
+    rng_state: u64,
+    pending: usize,
+    eval_mode: String,
+}
+
+fn capture_baseline_f4(root: &Path, c: &Contract) -> BaselineF4 {
+    let bin = std::fs::read(root.join(".vibeloom").join("world.bin")).unwrap_or_default();
+    let events = std::fs::read(root.join(".vibeloom").join("events.log")).unwrap_or_default();
+    BaselineF4 {
+        world_bin_sha: sha_hex(&bin),
+        events_sha: sha_hex(&events),
+        hash: c.world.hash().to_hex(),
+        tick: c.world.tick.value(),
+        rng_state: c.world.rng.state.value(),
+        pending: c.world.pending_commands.len(),
+        eval_mode: c.world.eval_mode.as_str().to_string(),
+    }
+}
+
+fn f4_fail_hash(expected: &str, actual: &str) -> P3Fail {
+    P3Fail::Hash { expected: expected.to_string(), actual: actual.to_string() }
+}
+
+fn run_f4_readonly_preview(pretty: bool) -> ! {
+    let tmp = std::env::temp_dir().join(format!(
+        "vloom_verify_f4_{}_readonly",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let outcome = f4_readonly_preview(&tmp);
+    let _ = std::fs::remove_dir_all(&tmp);
+    match outcome {
+        Ok(data) => succeed("REPLAY_MATCH", data, pretty),
+        Err(P3Fail::Hash { expected, actual }) => fail_data(
+            "HASH_MISMATCH",
+            "f4-readonly-preview hash diverged",
+            json!({ "scenario": "f4-readonly-preview", "passed": false, "expected": expected, "actual": actual }),
+            6,
+            pretty,
+        ),
+        Err(P3Fail::Validate) => fail_data(
+            "VALIDATE_FAIL",
+            "f4-readonly-preview assertion failed",
+            json!({ "scenario": "f4-readonly-preview", "passed": false }),
+            4,
+            pretty,
+        ),
+        Err(P3Fail::Err(e)) => fail_error(e, pretty),
+    }
+}
+
+fn f4_readonly_preview(tmp: &Path) -> Result<Value, P3Fail> {
+    // ① 构造与 P3 p3-timeline-video 完全一致的 H1（7 节点 + 3 边，tick=2）
+    let mut c = Contract::init_with_schema_version(tmp, 0, 3)?;
+    let adds: Vec<CommandPayload> = vec![
+        CommandPayload::NodeAdd { kind: NodeType::Box, params: params_of(&[("x", 0), ("y", 0), ("z", 0), ("sx", 1000), ("sy", 1000), ("sz", 200)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Actor, params: params_of(&[("radius", 200), ("height", 800), ("x", 500), ("y", 500), ("z", 200)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Goal, params: params_of(&[("x", 300), ("y", 300), ("z", 200), ("sx", 400), ("sy", 400), ("sz", 100), ("horizon", 3)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Camera, params: params_of(&[("x", 2000), ("y", 500), ("z", 1200), ("tx", 500), ("ty", 500), ("tz", 200), ("far", 4000), ("half_span", 3000)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Keyframe, params: params_of(&[("t", 0), ("x", 2000), ("y", 500), ("z", 1200), ("tx", 500), ("ty", 500), ("tz", 200)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Keyframe, params: params_of(&[("t", 200), ("x", 2000), ("y", 2400), ("z", 1200), ("tx", 500), ("ty", 2400), ("tz", 200)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Compositor, params: params_of(&[("w", 640), ("h", 360), ("frames", 3), ("t0", 0), ("dt", 100)]) },
+    ];
+    for p in adds { submit_pending(&mut c, p)?; }
+    let _ = step_one(&mut c)?;
+    for (to, port) in [("n5", "camera"), ("n6", "camera"), ("n7", "camera")] {
+        submit_pending(&mut c, CommandPayload::Link {
+            from_node: NodeId::new("n4"), from_port: CanonStr::new("out"),
+            to_node: NodeId::new(to), to_port: CanonStr::new(port),
+        })?;
+    }
+    let h1 = step_one(&mut c)?;
+    if h1.to_hex() != GH_F4_H1_SOURCE_HASH {
+        return Err(f4_fail_hash(GH_F4_H1_SOURCE_HASH, &h1.to_hex()));
+    }
+    let _ = c.save(&CanonStr::new("f4-base"))?;
+    let b = capture_baseline_f4(tmp, &c);
+    let n7 = NodeId::new("n7");
+
+    // ② GH-F4-00：at=0 五要素 + scene_hash + JSON 字节哈希 + SVG 字节哈希
+    let s0 = c.project_scene(Some(&n7), Some(0))?;
+    if s0.source_hash != GH_F4_H1_SOURCE_HASH || s0.scene_hash != GH_F4_00_SCENE_HASH {
+        return Err(f4_fail_hash(GH_F4_00_SCENE_HASH, &s0.scene_hash));
+    }
+    if s0.render_items.is_empty() || s0.camera.is_none() || s0.keyframes.len() != 2
+        || s0.frame_summary.is_none() || s0.units.fixed_scale != vibeloom_contract::FIXED_SCALE
+    {
+        return Err(P3Fail::Validate);
+    }
+    let j0 = scene_json(&s0)?;
+    let v0 = scene_svg_text(&s0)?;
+    if sha_hex(j0.as_bytes()) != GH_F4_00_JSON_SHA256 {
+        return Err(f4_fail_hash(GH_F4_00_JSON_SHA256, &sha_hex(j0.as_bytes())));
+    }
+    if sha_hex(v0.as_bytes()) != GH_F4_02_SVG_SHA256 {
+        return Err(f4_fail_hash(GH_F4_02_SVG_SHA256, &sha_hex(v0.as_bytes())));
+    }
+    if !(j0.ends_with('\n') && !j0.ends_with("\n\n") && j0.matches('\n').count() == 1
+        && !j0.contains('.') && j0.starts_with("{\"format_version\":1,\"schema_version\":1,\"world_schema_version\":3,"))
+    {
+        return Err(P3Fail::Validate);
+    }
+
+    // ③ GH-F4-01：at=100 帧摘要交叉一致 frame_at/export_sequence
+    let s100 = c.project_scene(Some(&n7), Some(100))?;
+    if s100.scene_hash != GH_F4_01_SCENE_HASH {
+        return Err(f4_fail_hash(GH_F4_01_SCENE_HASH, &s100.scene_hash));
+    }
+    let fs100 = s100.frame_summary.as_ref().ok_or(P3Fail::Validate)?;
+    if fs100.frame_hash != GH_F4_01_FRAME_HASH || fs100.frame_hash != GH_P3_02 {
+        return Err(f4_fail_hash(GH_P3_02, &fs100.frame_hash));
+    }
+    if fs100.seq_hash != GH_P3_04 {
+        return Err(f4_fail_hash(GH_P3_04, &fs100.seq_hash));
+    }
+    let seq = c.export_sequence(&n7)?;
+    for (t, gh) in [(0, GH_P3_01), (100, GH_P3_02), (200, GH_P3_03)] {
+        let f = c.frame_at(&n7, t)?;
+        let s = c.project_scene(Some(&n7), Some(t))?;
+        if f.frame_hash.to_hex() != gh
+            || s.frame_summary.as_ref().map(|x| x.frame_hash.as_str()) != Some(gh)
+        {
+            return Err(f4_fail_hash(gh, &f.frame_hash.to_hex()));
+        }
+    }
+    if seq.seq_hash.to_hex() != GH_P3_04 {
+        return Err(f4_fail_hash(GH_P3_04, &seq.seq_hash.to_hex()));
+    }
+
+    // ④ 7 项基线向量零污染 + 两次投影字节一致
+    if capture_baseline_f4(tmp, &c) != b {
+        return Err(P3Fail::Validate);
+    }
+    let s0b = c.project_scene(Some(&n7), Some(0))?;
+    let j0b = scene_json(&s0b)?;
+    let v0b = scene_svg_text(&s0b)?;
+    if j0 != j0b || v0 != v0b || s0 != s0b {
+        return Err(f4_fail_hash("两次投影字节相同", "字节不同"));
+    }
+    let pa = tmp.join("a.scene.json");
+    let pb = tmp.join("b.scene.json");
+    let sa = tmp.join("a.scene.svg");
+    let sb = tmp.join("b.scene.svg");
+    crate::commands::preview::write_preview_files(Some(&pa), &j0, Some(&sa), &v0)?;
+    crate::commands::preview::write_preview_files(Some(&pb), &j0b, Some(&sb), &v0b)?;
+    let read_file = |p: &Path| std::fs::read(p).map_err(|_| P3Fail::Validate);
+    if read_file(&pa)? != read_file(&pb)? || read_file(&sa)? != read_file(&sb)? {
+        return Err(f4_fail_hash("双产物两次字节相同", "字节不同"));
+    }
+
+    // ⑤ 异常负例（全只读，零副作用）
+    let cases: [(Option<&NodeId>, Option<i64>, VlimoError); 4] = [
+        (None, Some(0), VlimoError::ParamType),
+        (Some(&n7), Some(-1), VlimoError::ParamType),
+        (Some(&NodeId::new("nX")), None, VlimoError::NodeNotFound),
+        (Some(&NodeId::new("n1")), None, VlimoError::ParamType),
+    ];
+    for (comp, at, expected) in cases {
+        match c.project_scene(comp, at) {
+            Err(e) if e == expected => {}
+            other => return Err(f4_fail_hash(expected.code(), &format!("{other:?}"))),
+        }
+    }
+    let bad_sv = vibeloom_world::World::new(4, 0);
+    if vibeloom_contract::observe_project_scene(&bad_sv, None, None) != Err(VlimoError::SchemaVersionUnsupported) {
+        return Err(P3Fail::Validate);
+    }
+    let mut big = vibeloom_world::World::new(3, 0);
+    for i in 0..4097 {
+        let id = NodeId::new(&format!("b{i:05}"));
+        big.nodes.insert(id.clone(), vibeloom_world::Node::new(id, NodeType::Box, params_of(&[
+            ("x", 0), ("y", 0), ("z", 0), ("sx", 1), ("sy", 1), ("sz", 1),
+        ])));
+    }
+    if vibeloom_contract::observe_project_scene(&big, None, None) != Err(VlimoError::BudgetExceeded) {
+        return Err(P3Fail::Validate);
+    }
+    if capture_baseline_f4(tmp, &c) != b {
+        return Err(P3Fail::Validate);
+    }
+
+    Ok(json!({
+        "scenario": "f4-readonly-preview",
+        "passed": true,
+        "expected": GH_F4_00_SCENE_HASH,
+        "actual": s0.scene_hash,
+        "source_hash": GH_F4_H1_SOURCE_HASH,
+        "scene_hash_at_100": GH_F4_01_SCENE_HASH,
+        "frame_hash_at_100": GH_F4_01_FRAME_HASH,
+        "json_sha256": GH_F4_00_JSON_SHA256,
+        "svg_sha256": GH_F4_02_SVG_SHA256,
+        "baseline": baseline_desc_f4(&b),
+    }))
+}
+
+fn baseline_desc_f4(b: &BaselineF4) -> String {
+    format!(
+        "world_bin_sha={};events_sha={};hash={};tick={};rng_state={};pending={};eval_mode={}",
+        b.world_bin_sha, b.events_sha, b.hash, b.tick, b.rng_state, b.pending, b.eval_mode
+    )
 }

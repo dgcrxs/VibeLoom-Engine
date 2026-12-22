@@ -27,7 +27,7 @@ trap 'rm -rf "$W"' EXIT
 fail() { echo "GATE_FAIL: $*" >&2; exit 1; }
 
 [ -x "$BIN" ] || fail "binary not found or not executable: $BIN"
-"$BIN" --version | grep -q '0.3.0' || fail "version mismatch (expect 0.3.0)"
+"$BIN" --version | grep -q '0.4.0' || fail "version mismatch (expect 0.4.0, F4 版本升级)"
 
 # 1) init --schema-version 1 -> GH-01（v0.1 黄金值回归）
 W1="$W/v1"; mkdir -p "$W1"
@@ -127,4 +127,29 @@ done
 after="$(sha256sum "$W3/.vibeloom/world.bin" | awk '{print $1}')"
 [ "$before" = "$after" ] || fail "verify p3-timeline-video mutated world.bin"
 
-echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 + GH-P3-00..04 matched, validate OK, verify all scenarios passed, zero side-effect)"
+# 10) F4 只读 preview（GH-F4-00~02 + 双产物确定性 + 零污染 + 独立 Python 三源一致）
+before="$(sha256sum "$W3/.vibeloom/world.bin" | awk '{print $1}')"
+out="$("$BIN" preview --world "$W3" --compositor n7 --at 100 \
+  --scene-out "$W/f4a.json" --svg-out "$W/f4a.svg" --json)"
+echo "$out" | grep -q '"code":"PREVIEW_OK"' || fail "preview not PREVIEW_OK: $out"
+out2="$("$BIN" preview --world "$W3" --compositor n7 --at 100 \
+  --scene-out "$W/f4b.json" --svg-out "$W/f4b.svg" --json)"
+cmp -s "$W/f4a.json" "$W/f4b.json" || fail "两次 preview scene-out 字节不同"
+cmp -s "$W/f4a.svg" "$W/f4b.svg" || fail "两次 preview svg-out 字节不同"
+python3 - "$W/f4a.json" "$out" <<'PY' || fail "data.scene 与 scene-out 不逐字节相等"
+import json,sys
+raw=open(sys.argv[1],'rb').read()
+stdout=json.loads(sys.argv[2])
+scene=json.dumps(stdout['data']['scene'],separators=(',',':'),ensure_ascii=False)
+# stdout 的 data.scene 以结构体固定键序序列化，与文件去掉末尾 LF 后逐字节相同
+import sys
+sys.exit(0 if raw == (scene+'\n').encode() else 1)
+PY
+out="$("$BIN" verify --world "$W3" --scenario f4-readonly-preview --json)"
+echo "$out" | grep -q '"passed":true' || fail "verify f4-readonly-preview passed!=true: $out"
+after="$(sha256sum "$W3/.vibeloom/world.bin" | awk '{print $1}')"
+[ "$before" = "$after" ] || fail "preview/verify f4 mutated world.bin"
+python3 scripts/gen_gh_f4.py --check tests/golden/gh_f4_at0.scene.json tests/golden/gh_f4_at0.scene.svg \
+  | grep -q 'THREE_SOURCE_CHECK=PASS' || fail "GH-F4 三源比对失败"
+
+echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 + GH-P3-00..04 + GH-F4-00..02 matched, validate OK, verify all scenarios passed, zero side-effect)"

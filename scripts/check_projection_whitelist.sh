@@ -44,4 +44,29 @@ if [ "$NFIELDS" != "3" ]; then
   exit 1
 fi
 
-echo "GATE_PASS: check_projection_whitelist (projection 6 字段 / NodeProjection 3 字段，无派生字段泄露)"
+# F4 追加：场景投影白名单（SceneProjection 恰 10 字段，排除 scene_hash 自身/
+# render_settings/布局字段；SCENE_DOMAIN_SEP 17B）。不改动既有逻辑投影检查语义。
+OBSERVE_HASH="engine/vibeloom-observe/src/hash.rs"
+if [ ! -f "$OBSERVE_HASH" ]; then
+  echo "GATE_FAIL: 缺少 $OBSERVE_HASH" >&2
+  exit 1
+fi
+SP_BODY="$(awk '/pub struct SceneProjection/{flag=1} flag{print} flag && /^}$/{exit}' "$OBSERVE_HASH")"
+SP_FIELDS="$(printf '%s\n' "$SP_BODY" | grep -cE '^[[:space:]]*pub [a-z_]+:' || true)"
+if [ "$SP_FIELDS" != "10" ]; then
+  echo "GATE_FAIL: SceneProjection 必须恰 10 字段（实测 $SP_FIELDS）" >&2
+  exit 1
+fi
+SP_BAD="$(printf '%s\n' "$SP_BODY" | grep -nE 'scene_hash|render_settings|layout|pan|zoom|selected' || true)"
+if [ -n "$SP_BAD" ]; then
+  echo "GATE_FAIL: 场景投影出现白名单外字段：" >&2
+  echo "$SP_BAD" >&2
+  exit 1
+fi
+SEP_LEN="$(grep -n 'SCENE_DOMAIN_SEP: &\[u8\] = b"VIBELOOM_SCENE_V1"' "$OBSERVE_HASH" | wc -l)"
+if [ "$SEP_LEN" != "1" ]; then
+  echo "GATE_FAIL: SCENE_DOMAIN_SEP 必须为字面量 VIBELOOM_SCENE_V1" >&2
+  exit 1
+fi
+
+echo "GATE_PASS: check_projection_whitelist (projection 6 字段 / NodeProjection 3 字段 / SceneProjection 10 字段，无派生字段泄露)"

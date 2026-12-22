@@ -1,0 +1,101 @@
+/* VibeLoom / 织界 · F4 只读预览壳设计令牌
+ * 沿用 docs/10 设计令牌（只引用不修改），追加 docs/63 §3.4.2 语义别名。
+ * 所有组件只用令牌，禁止硬编码颜色/字号（docs/10 §5.4）。
+ */
+:root {
+  /* 中性色 */
+  --color-canvas: #0E1116;
+  --color-surface: #161B22;
+  --color-surface-2: #1C2330;
+  --color-surface-3: #232C3B;
+  --color-border: #2A3441;
+  --color-border-strong: #3A4759;
+  --color-text: #E6EDF3;
+  --color-text-2: #9BA7B4;
+  --color-text-3: #6E7B8A;
+
+  /* 品牌色 */
+  --color-primary: #22D3EE;
+  --color-primary-hover: #67E8F9;
+  --color-primary-active: #06B6D4;
+  --color-accent: #818CF8;
+
+  /* 语义色 */
+  --color-success: #34D399;
+  --color-warning: #FBBF24;
+  --color-error: #F87171;
+  --color-info: #60A5FA;
+
+  /* 字体与字号 */
+  --font-ui: "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", "Cascadia Code", monospace;
+  --fs-caption: 11px;
+  --fs-small: 12px;
+  --fs-body-sm: 13px;
+  --fs-body: 14px;
+  --fs-subtitle: 16px;
+  --fs-title: 20px;
+  --fs-h2: 24px;
+  --fs-h1: 32px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  --lh-tight: 1.25;
+  --lh-normal: 1.5;
+  --lh-relaxed: 1.65;
+
+  /* 间距（8px 网格基准） */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* 圆角 */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+
+  /* 阴影与发光 */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.48);
+  --glow-primary: 0 0 12px rgba(34, 211, 238, 0.28);
+  --glow-error: 0 0 12px rgba(248, 113, 113, 0.24);
+
+  /* 动效 */
+  --dur-fast: 120ms;
+  --dur-normal: 200ms;
+  --dur-slow: 320ms;
+  --dur-pulse: 600ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* F4 追加语义别名（docs/63 §3.4.2，全部复用既有十六进制值） */
+  --readonly-badge-bg: var(--color-surface-2);
+  --readonly-badge-border: var(--color-border-strong);
+  --readonly-badge-text: var(--color-text-2);
+  --readonly-icon: var(--color-info);
+  --backend-webgpu: var(--color-success);
+  --backend-webgl2: var(--color-info);
+  --backend-fallback: var(--color-warning);
+  --banner-degrade-accent: var(--color-warning);
+  --banner-error-accent: var(--color-error);
+  --banner-info-accent: var(--color-info);
+  --banner-bg: var(--color-surface-2);
+  --timeline-track: var(--color-border);
+  --timeline-thumb: var(--color-primary);
+  --metadata-hash: var(--font-mono);
+
+  /* 布局尺寸 */
+  --topbar-h: 56px;
+  --timeline-h: 72px;
+  --statusbar-h: 28px;
+  --metadata-w: 280px;
+}

@@ -19,22 +19,30 @@ P2_CRATES=(
   "engine/vibeloom-geom/src"
   "engine/vibeloom-game/src"
   "engine/vibeloom-video/src"
+  "engine/vibeloom-observe/src"
 )
 
 FAIL=0
 hit() { echo "GATE_FAIL: $*" >&2; FAIL=1; }
 
 # 1) 禁浮点（P3 追加 vibeloom-video）
-OUT="$(grep -rnE 'f32|f64|sqrt|powf|to_radians|sin\(|cos\(' engine/vibeloom-geom/src engine/vibeloom-game/src engine/vibeloom-video/src || true)"
+OUT="$(grep -rnE 'f32|f64|sqrt|powf|to_radians|sin\(|cos\(' engine/vibeloom-geom/src engine/vibeloom-game/src engine/vibeloom-video/src engine/vibeloom-observe/src || true)"
 [ -z "$OUT" ] || hit "领域 crate 出现浮点：$OUT"
 
 # 2) 禁状态
-OUT="$(grep -rnE '\bstatic\b|thread_local|lazy_static|OnceLock|Mutex|RwLock' engine/vibeloom-geom/src engine/vibeloom-game/src engine/vibeloom-video/src || true)"
+OUT="$(grep -rnE '\bstatic\b|thread_local|lazy_static|OnceLock|Mutex|RwLock' engine/vibeloom-geom/src engine/vibeloom-game/src engine/vibeloom-video/src engine/vibeloom-observe/src || true)"
 [ -z "$OUT" ] || hit "领域 crate 出现全局/可变共享状态：$OUT"
 
 # 2b) 领域 crate 禁文件 IO 与哈希容器（docs/55 §3.2：vibeloom-video 只读观察者，无 std::fs）
-OUT="$(grep -rnE 'std::fs|File::|OpenOptions|fs::|HashMap|HashSet' engine/vibeloom-video/src engine/vibeloom-game/src || true)"
+OUT="$(grep -rnE 'std::fs|File::|OpenOptions|fs::|HashMap|HashSet' engine/vibeloom-video/src engine/vibeloom-game/src engine/vibeloom-observe/src || true)"
 [ -z "$OUT" ] || hit "领域 crate 出现文件 IO / 非确定容器：$OUT"
+
+# F4：observe 依赖白名单（world + geom + video + serde/postcard/sha2，禁 eval/contract/...）
+OBSERVE_DEPS="$(grep -nE 'vibeloom-(eval|contract|game|abi)|clap|anyhow|serde_json|thiserror' engine/vibeloom-observe/Cargo.toml || true)"
+[ -z "$OBSERVE_DEPS" ] || hit "vibeloom-observe 依赖越界：$OBSERVE_DEPS"
+# F4：world 不得反向依赖 observe（防环）
+WORLD_OBSERVE_DEPS="$(grep -nE 'vibeloom-(observe|video|game|eval|contract)' engine/vibeloom-world/Cargo.toml || true)"
+[ -z "$WORLD_OBSERVE_DEPS" ] || hit "vibeloom-world 反向依赖 observe：$WORLD_OBSERVE_DEPS"
 
 # 3) 禁壁钟 / 随机 / 非确定容器
 OUT="$(grep -rnE 'SystemTime|Instant::now|thread_rng|HashMap|HashSet|UNIX_EPOCH' engine cli --include='*.rs' \

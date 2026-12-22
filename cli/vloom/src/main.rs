@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "vloom", version = "0.3.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
+#[command(name = "vloom", version = "0.4.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
 struct Cli {
     /// World 工作区目录（缺省当前目录）
     #[arg(long, global = true, default_value = ".")]
@@ -126,6 +126,17 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// 只读场景投影预览（F4）：`--scene-out`/`--svg-out` 原子写 + 路径守卫
+    Preview {
+        #[arg(long)]
+        compositor: Option<String>,
+        #[arg(long)]
+        at: Option<i64>,
+        #[arg(long)]
+        scene_out: Option<String>,
+        #[arg(long)]
+        svg_out: Option<String>,
+    },
     /// CI 确定性门禁
     Verify {
         #[arg(long)]
@@ -227,6 +238,20 @@ fn main() {
         }
         Cmd::Export { compositor, out } => {
             commands::frame::export_cmd(root, seed, budget, &compositor, &out, pretty)
+        }
+        Cmd::Preview { compositor, at, scene_out, svg_out } => {
+            let scene_out = scene_out.as_deref().map(PathBuf::from);
+            let svg_out = svg_out.as_deref().map(PathBuf::from);
+            commands::preview::preview_cmd(
+                root,
+                seed,
+                budget,
+                compositor.as_deref(),
+                at,
+                scene_out.as_deref(),
+                svg_out.as_deref(),
+                pretty,
+            )
         }
         Cmd::Verify { scenario, script } => commands::verify::run(
             root,

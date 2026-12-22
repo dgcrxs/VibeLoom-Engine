@@ -2,6 +2,7 @@ pub mod frame;
 pub mod graph;
 pub mod init;
 pub mod node;
+pub mod preview;
 pub mod snapshot;
 pub mod verify;
 

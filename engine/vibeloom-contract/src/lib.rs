@@ -1,8 +1,9 @@
-//! vibeloom-contract：四面窄契约（命令/查询/验证/快照回放）+ 语义查询面 + 命令预算。
+//! vibeloom-contract：五面窄契约（命令/查询/验证/快照回放/只读观察）+ 语义查询面 + 命令预算。
 //! CLI 一命令 = 一契约调用（docs/26）。
 pub mod budget;
 pub mod command;
 pub mod frame;
+pub mod observe;
 pub mod query;
 pub mod semantic;
 pub mod snapshot_api;
@@ -11,6 +12,12 @@ pub mod validation;
 pub use budget::{Budget, BudgetPolicy, BUDGET_MAX_COMMANDS, BUDGET_MAX_COST};
 pub use command::{CmdReceipt, CommandApi};
 pub use frame::{export_json, ExportFile, ExportItem, FrameApi, FrameSequence, EXPORT_FORMAT_VERSION, EXPORT_KIND};
+pub use observe::{scene_json, scene_svg_text, ObserveApi, SCENE_JSON_MAX_BYTES};
+pub use vibeloom_observe::{
+    project_scene as observe_project_scene, CameraDesc, FrameSummary, KeyframeDesc, RenderItem,
+    RenderSettings, SceneDescription, Units, FIXED_SCALE, FORMAT_VERSION as SCENE_FORMAT_VERSION,
+    SCENE_DOMAIN_SEP, SCENE_SCHEMA_VERSION,
+};
 pub use query::{AuditReport, AuditTarget, GraphFormat, GraphView, NodeView, QueryApi, StateSlice, ValueView};
 pub use semantic::{ActorState, ReachReport, SemanticApi};
 pub use snapshot_api::{parse_node_type, ReplayCommand, ReplayReceipt, RestoreReceipt, SnapshotApi, SnapshotReceipt};

@@ -177,8 +177,15 @@ CW=$(grep -rnE 'SystemTime|Instant::now|thread_rng|rand::|UNIX_EPOCH' "$ROOT/eng
 if [ -z "$CW" ]; then ok "禁壁钟/随机（全仓）"; else no "出现壁钟/随机：$CW"; fi
 FS=$(grep -rnE 'std::fs|File::|OpenOptions|fs::' "$ROOT/engine/vibeloom-video/src" || true)
 if [ -z "$FS" ]; then ok "vibeloom-video 零文件 IO"; else no "video 出现文件 IO：$FS"; fi
-if [ -z "$(ls -A "$ROOT/web" 2>/dev/null)" ] && [ -z "$(ls -A "$ROOT/desktop" 2>/dev/null)" ]; then
-  ok "web/ 与 desktop/ 仍为空目录（RF-P3-06 范围纯净）"; else no "web/desktop 非空"; fi
+# F4 合法落地 web/ 只读预览壳后，将 P3「web/ 与 desktop/ 仍为空目录」口径最小更新为：
+# desktop/ 仍须为空；web/ 仅允许只读预览壳，禁止写 World/命令提交/编辑 UI（防护意图不降低）。
+if [ -z "$(ls -A "$ROOT/desktop" 2>/dev/null)" ]; then
+  ok "desktop/ 仍为空目录（RF-P3-06 范围纯净）"; else no "desktop/ 非空"; fi
+WW=$(grep -rniE 'CommandApi|record_event|persist\(|recompute_hash|contenteditable|XMLHttpRequest|method[[:space:]]*:[[:space:]]*["\x27](POST|PUT|DELETE|PATCH)|["\x27]method["\x27][[:space:]]*[:,][[:space:]]*["\x27](POST|PUT|DELETE|PATCH)' \
+  "$ROOT/web/src" "$ROOT/web/index.html" "$ROOT/web/serve.mjs" 2>/dev/null | grep -vE ':[0-9]+:[[:space:]]*(//|\*)' || true)
+if [ -z "$WW" ]; then ok "web/ 只读壳无写入口/命令提交/编辑 UI"; else no "web/ 出现写类调用：$WW"; fi
+if [ "$(grep -c "req.method !== 'GET' && req.method !== 'HEAD'" "$ROOT/web/serve.mjs" 2>/dev/null || true)" = "1" ]; then
+  ok "web/serve.mjs 静态服务仅允许 GET/HEAD"; else no "web/serve.mjs 未限制只读方法"; fi
 if git -C "$ROOT" diff --quiet -- engine/vibeloom-eval/src/render.rs 2>/dev/null; then
   ok "render.rs（RenderFrame 占位）零改动"; else no "render.rs 被改动"; fi
 

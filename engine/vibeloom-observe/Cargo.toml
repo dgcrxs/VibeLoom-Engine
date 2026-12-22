@@ -1,0 +1,15 @@
+[package]
+name = "vibeloom-observe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 依赖白名单（docs/64 §4.3）：world + geom + video + serde/postcard/sha2；
+# 禁 eval / contract / game / abi / cli / JSON 序列化库 / 文件 IO / 错误库。
+[dependencies]
+vibeloom-world.workspace = true
+vibeloom-geom.workspace = true
+vibeloom-video.workspace = true
+serde.workspace = true
+postcard.workspace = true
+sha2.workspace = true

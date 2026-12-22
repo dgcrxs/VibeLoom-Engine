@@ -14,6 +14,10 @@ TARGETS=(
   "engine/vibeloom-contract/src/validation.rs"
   "engine/vibeloom-contract/src/frame.rs"
   "engine/vibeloom-video/src"
+  # F4：只读观察者契约面 + 领域 crate + CLI preview 入口（docs/64 §8.1）
+  "engine/vibeloom-contract/src/observe.rs"
+  "engine/vibeloom-observe/src"
+  "cli/vloom/src/commands/preview.rs"
 )
 
 HIT=0
@@ -50,6 +54,14 @@ FRAME_TRAIT_OUT="$(grep -nE 'fn[[:space:]]+(frame_at|export_sequence)\(&mut' eng
 if [ -n "$FRAME_TRAIT_OUT" ]; then
   echo "GATE_FAIL: FrameApi 方法签名必须为 &self" >&2
   echo "$FRAME_TRAIT_OUT" >&2
+  HIT=1
+fi
+# F4：ObserveApi::project_scene 必须全 &self（docs/64 §7.1）
+OBSERVE_TRAIT_OUT="$(grep -nE 'fn[[:space:]]+project_scene\(&mut' engine/vibeloom-contract/src/observe.rs \
+  | grep -vE '^[0-9]+:[[:space:]]*//' || true)"
+if [ -n "$OBSERVE_TRAIT_OUT" ]; then
+  echo "GATE_FAIL: ObserveApi::project_scene 签名必须为 &self" >&2
+  echo "$OBSERVE_TRAIT_OUT" >&2
   HIT=1
 fi
 
