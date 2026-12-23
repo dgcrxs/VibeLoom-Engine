@@ -350,7 +350,7 @@ fn cli_p3_params_and_version_gate() {
 #[test]
 fn cli_verify_all_scenarios() {
     let w = tmp("verify");
-    let (c, _) = run(&w, &["init"]);
+    let (c, _) = run(&w, &["init", "--schema-version", "3"]);
     assert_eq!(c, 0);
 
     let (c, v) = run(&w, &["verify", "--scenario", "p3-timeline-video"]);
@@ -371,7 +371,7 @@ fn cli_verify_all_scenarios() {
         assert_eq!(c, 0, "{scenario}: {v}");
         assert_eq!(v["data"]["passed"], true, "{scenario}");
     }
-    // verify 不触碰 --world（默认 sv=3 → GH-P3-00）
+    // verify 不触碰 --world（sv=3 → GH-P3-00）
     let (_, h) = run(&w, &["hash"]);
     assert_eq!(h["data"]["hash"], GH_P3_00, "verify 场景不得修改 --world");
     let _ = std::fs::remove_dir_all(&w);

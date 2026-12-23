@@ -18,13 +18,20 @@ TARGETS=(
   "engine/vibeloom-contract/src/observe.rs"
   "engine/vibeloom-observe/src"
   "cli/vloom/src/commands/preview.rs"
+  # F5：资产领域 crate（只读函数全 &self/&World，零可变 World / persist / record_event / recompute_hash）
+  "engine/vibeloom-asset/src"
 )
 
 HIT=0
 for f in "${TARGETS[@]}"; do
   if [ -d "$f" ]; then
     # 目录（领域 crate）：递归扫描
-    OUT="$(grep -rnE '&mut[[:space:]]+World|&mut[[:space:]]+self\.world|mem::replace' "$f" \
+    if [ "$f" = "engine/vibeloom-asset/src" ]; then
+      PAT='&mut[[:space:]]+World|&mut[[:space:]]+self\.world|mem::replace|\bpersist\b|\brecord_event\b|\brecompute_hash\b|\bapply_command\b'
+    else
+      PAT='&mut[[:space:]]+World|&mut[[:space:]]+self\.world|mem::replace'
+    fi
+    OUT="$(grep -rnE "$PAT" "$f" \
             | grep -vE ':[0-9]+:[[:space:]]*//' || true)"
   elif [ -f "$f" ]; then
     # 仅扫描代码行（跳过 // 注释与文档注释行）
@@ -65,7 +72,25 @@ if [ -n "$OBSERVE_TRAIT_OUT" ]; then
   HIT=1
 fi
 
+# F5：AssetApi/BundleApi 六个只读方法签名必须全 &self（docs/75 §2.1）
+F5_MUT="$(grep -nE 'fn[[:space:]]+(asset_ledger|asset_manifest|asset_export_bytes|bundle_export|bundle_verify|bundle_replay)\(&mut' \
+  engine/vibeloom-contract/src/asset.rs | grep -vE '^[0-9]+:[[:space:]]*//' || true)"
+if [ -n "$F5_MUT" ]; then
+  echo "GATE_FAIL: F5 只读契约方法签名必须为 &self" >&2
+  echo "$F5_MUT" >&2
+  HIT=1
+fi
+# F5：bundle_verify / bundle_replay 的 impl 体内零 self.world（docs/75 §2.1 / §5.6）
+for FN in bundle_verify bundle_replay; do
+  COUNT="$(awk "/fn ${FN}\(/{flag=1;next} flag{print} flag && /^    }$/{exit}" \
+    engine/vibeloom-contract/src/asset.rs | grep -c 'self\.world' || true)"
+  if [ "$COUNT" != "0" ]; then
+    echo "GATE_FAIL: fn ${FN} impl 体内 self.world 出现 $COUNT 次（须为 0）" >&2
+    HIT=1
+  fi
+done
+
 if [ "$HIT" -ne 0 ]; then
   exit 1
 fi
-echo "GATE_PASS: check_no_mut_world (只读面零 &mut World)"
+echo "GATE_PASS: check_no_mut_world (只读面零 &mut World；F5 资产层/persist/record_event/recompute_hash 零命中；bundle verify/replay 零 self.world)"

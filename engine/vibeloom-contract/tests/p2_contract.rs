@@ -11,6 +11,7 @@ use vibeloom_world::{
 const GH_01: &str = "0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1";
 const GH_02: &str = "0x19e525c1f2bcf1df50ab4a4af40180b0609e97465215af2a38b46bda77a3b984";
 const GH_P3_00: &str = "0x316c5569c013dfe16bddf5ce78017ce0e305cdf2874441ab639eb803371c7274";
+const GH_F5_00: &str = "0x84b0bc6394c6ca6669861541c8f219c4ecb831e93a2b2445230f2f3a4e04e6ad";
 
 fn params(pairs: &[(&str, i64)]) -> BTreeMap<CanonStr, LeI64> {
     pairs.iter().map(|(k, v)| (CanonStr::new(k), LeI64::new(*v))).collect()
@@ -65,14 +66,14 @@ fn link_rule(c: &mut Contract, from: &str, to: &str, input: &str) -> Result<(), 
     })
 }
 
-/// T-P2-24 / T-P3-27（口径变更 docs/52 §八）：`init` 默认 sv=3（GH-P3-00）；
-/// `init_with_schema_version(2|1)` 复现 GH-02/GH-01；越界（0/4）→ ERR_SCHEMA_INVALID。
+/// T-P2-24 / T-P3-27（口径变更 docs/52 §八 + docs/72 C-1/C-3）：`init` 默认 sv=4（GH-F5-00）；
+/// `init_with_schema_version(3|2|1)` 复现 GH-P3-00/GH-02/GH-01；越界（0/5）→ ERR_SCHEMA_INVALID。
 #[test]
 fn t_p2_24_init_schema_version_defaults() {
     let r1 = tmp("sv_default");
     let c = Contract::init(&r1, 0).unwrap();
-    assert_eq!(c.world.schema_version.value(), 3, "v0.3.0：init 默认 sv=3");
-    assert_eq!(c.world.hash().to_hex(), GH_P3_00);
+    assert_eq!(c.world.schema_version.value(), 4, "v0.5.0：init 默认 sv=4");
+    assert_eq!(c.world.hash().to_hex(), GH_F5_00);
     let _ = std::fs::remove_dir_all(&r1);
 
     let r2 = tmp("sv_two");
@@ -88,8 +89,8 @@ fn t_p2_24_init_schema_version_defaults() {
     let _ = std::fs::remove_dir_all(&r2b);
 
     let r3 = tmp("sv_bad");
-    let e3 = match Contract::init_with_schema_version(&r3, 0, 4) {
-        Ok(_) => panic!("sv=4 必须被拒"),
+    let e3 = match Contract::init_with_schema_version(&r3, 0, 5) {
+        Ok(_) => panic!("sv=5 必须被拒"),
         Err(e) => e,
     };
     assert_eq!(e3, VlimoError::SchemaInvalid);

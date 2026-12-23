@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# scripts/release_smoke.sh —— VibeLoom v0.3.0 发布冒烟 / CI 硬门禁
+# scripts/release_smoke.sh —— VibeLoom v0.5.0 发布冒烟 / CI 硬门禁
 # 用法: ./scripts/release_smoke.sh [vloom二进制路径，默认 ./target/release/vloom]
 # 退出码: 0=GATE_PASS；非0=GATE_FAIL（可直接作 CI gate）
 #
 # 口径变更（docs/40 §6 → docs/52 §八，已登记）：
 #   `init` 默认 schema_version 1 → 2 → 3；GH-01/GH-04 属 v0.1(sv=1)、GH-02 属 v0.2(sv=2)，
-#   本脚本用 `init --schema-version 1|2` 复现，默认 init 断言 GH-P3-00（sv=3）。
+#   v0.5.0（docs/72 C-1/C-3）：`init` 默认 sv=4 → GH-F5-00；sv=1|2|3 复现旧黄金值，越界 5 → ERR_SCHEMA_INVALID。
 set -euo pipefail
 
 BIN="${1:-./target/release/vloom}"
@@ -21,13 +21,18 @@ GHP301="0xe1b31edfc6f6d83e66819a2a05a89e1ab055cb9352c54c139dde8b8bd610bf9c"
 GHP302="0x67df99196c1c2a70bb527e54ac5a0a3787f4df6541fa4792df523406d8bd75ae"
 GHP303="0xf56d8f5487e19270903902eb0f4c6f2a21b9dc73bf52cf3af892dfceb11f58b5"
 GHP304="0xc8c6d5fc55683d954508bc08a6322b2453f98580d5024b79549470f2a04fffee"
+GHF500="0x84b0bc6394c6ca6669861541c8f219c4ecb831e93a2b2445230f2f3a4e04e6ad"
+GHF501="0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a"
+GHF502="0xe84e4466ad4b2f274644aac9894b3cd99d89b35884ed4191535988182b9dc4fc"
+GHF503="0x524d186e5fa36469bebd1bb8e0b035c5f4b8747668cdac56146e74826046ea4e"
+GHF504="0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a"
 W="$(mktemp -d /tmp/vloom_smoke.XXXXXX)"
 trap 'rm -rf "$W"' EXIT
 
 fail() { echo "GATE_FAIL: $*" >&2; exit 1; }
 
 [ -x "$BIN" ] || fail "binary not found or not executable: $BIN"
-"$BIN" --version | grep -q '0.4.0' || fail "version mismatch (expect 0.4.0, F4 版本升级)"
+"$BIN" --version | grep -q '0.5.0' || fail "version mismatch (expect 0.5.0, F5 版本升级)"
 
 # 1) init --schema-version 1 -> GH-01（v0.1 黄金值回归）
 W1="$W/v1"; mkdir -p "$W1"
@@ -87,10 +92,10 @@ echo "$out" | grep -q '"passed":true' || fail "verify p2-cross-domain passed!=tr
 after="$(sha256sum "$W2/.vibeloom/world.bin" | awk '{print $1}')"
 [ "$before" = "$after" ] || fail "verify p2-cross-domain mutated world.bin"
 
-# 9) P3 冒烟：默认 init（sv=3）→ GH-P3-00；7 节点 + 3 边 → export GH-P3-01~04；verify p3 硬门禁
+# 9) P3 冒烟：显式 init sv=3 → GH-P3-00；7 节点 + 3 边 → export GH-P3-01~04；verify p3 硬门禁
 W3="$W/v3"; mkdir -p "$W3"
-out="$("$BIN" init --world "$W3" --seed 0 --json)"
-echo "$out" | grep -q "$GHP300" || fail "GH-P3-00 mismatch (default sv=3): $out"
+out="$("$BIN" init --world "$W3" --seed 0 --schema-version 3 --json)"
+echo "$out" | grep -q "$GHP300" || fail "GH-P3-00 mismatch (sv=3): $out"
 "$BIN" node add --world "$W3" --type box        --params x=0    --params y=0    --params z=0    --params sx=1000 --params sy=1000 --params sz=200                             --json >/dev/null
 "$BIN" node add --world "$W3" --type actor      --params radius=200 --params height=800 --params x=500 --params y=500 --params z=200                                         --json >/dev/null
 "$BIN" node add --world "$W3" --type goal       --params x=300  --params y=300  --params z=200  --params sx=400  --params sy=400  --params sz=100 --params horizon=3           --json >/dev/null
@@ -152,4 +157,37 @@ after="$(sha256sum "$W3/.vibeloom/world.bin" | awk '{print $1}')"
 python3 scripts/gen_gh_f4.py --check tests/golden/gh_f4_at0.scene.json tests/golden/gh_f4_at0.scene.svg \
   | grep -q 'THREE_SOURCE_CHECK=PASS' || fail "GH-F4 三源比对失败"
 
-echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 + GH-P3-00..04 + GH-F4-00..02 matched, validate OK, verify all scenarios passed, zero side-effect)"
+# 11) F5 冒烟：默认 init（sv=4）→ GH-F5-00；越界 5 → ERR_SCHEMA_INVALID 且不建目录；
+#     三资产导入 → step → manifest → bundle export/verify/replay + GH-F5 三端一致
+W4="$W/v4"; mkdir -p "$W4"
+out="$("$BIN" init --world "$W4" --seed 0 --json)"
+echo "$out" | grep -q "$GHF500" || fail "GH-F5-00 mismatch (default sv=4): $out"
+W5="$W/v5"
+out="$("$BIN" init --world "$W5" --seed 0 --schema-version 5 --json || true)"
+echo "$out" | grep -q 'ERR_SCHEMA_INVALID' || fail "init --schema-version 5 未被拒: $out"
+[ ! -e "$W5/.vibeloom" ] || fail "init --schema-version 5 不得创建 .vibeloom"
+for kind in gltf obj png; do
+  out="$("$BIN" asset import --world "$W4" --file "tests/data/f5_sample.${kind}" --json)"
+  echo "$out" | grep -q '"code":"ASSET_OK"' || fail "asset import ${kind} 失败: $out"
+done
+out="$("$BIN" step --world "$W4" --ticks 1 --json)"
+echo "$out" | grep -q "$GHF501" || fail "GH-F5-01 mismatch: $out"
+out="$("$BIN" asset manifest --world "$W4" --out "$W/f5_manifest.json" --json)"
+echo "$out" | grep -q "$GHF502" || fail "GH-F5-02 mismatch: $out"
+out="$("$BIN" bundle export --world "$W4" --out "$W/f5_bundle.json" --json)"
+echo "$out" | grep -q "$GHF503" || fail "GH-F5-03 mismatch: $out"
+cmp -s "$W/f5_manifest.json" tests/data/f5_sample.manifest.json || fail "manifest 与黄金样例字节不同"
+cmp -s "$W/f5_bundle.json" tests/data/f5_sample.bundle.json || fail "bundle 与黄金样例字节不同"
+out="$("$BIN" bundle verify --bundle "$W/f5_bundle.json" --json)"
+echo "$out" | grep -q '"verified":true' || fail "bundle verify 失败: $out"
+out="$("$BIN" bundle replay --bundle "$W/f5_bundle.json" --expect "$GHF501" --json)"
+echo "$out" | grep -q "$GHF504" || fail "GH-F5-04 mismatch: $out"
+before="$(sha256sum "$W4/.vibeloom/world.bin" | awk '{print $1}')"
+out="$("$BIN" verify --world "$W4" --scenario f5-asset-bundle --json)"
+echo "$out" | grep -q '"passed":true' || fail "verify f5-asset-bundle passed!=true: $out"
+after="$(sha256sum "$W4/.vibeloom/world.bin" | awk '{print $1}')"
+[ "$before" = "$after" ] || fail "verify f5-asset-bundle mutated world.bin"
+python3 scripts/gen_gh_f5.py --check tests/data/f5_sample.manifest.json tests/data/f5_sample.bundle.json \
+  | grep -q 'GATE_PASS' || fail "GH-F5 三端比对失败"
+
+echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 + GH-P3-00..04 + GH-F4-00..02 + GH-F5-00..04 matched, validate OK, verify all 5 scenarios passed, zero side-effect)"

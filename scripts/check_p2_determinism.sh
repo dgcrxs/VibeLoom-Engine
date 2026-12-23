@@ -68,6 +68,16 @@ VIDEO_DEPS="$(grep -nE 'vibeloom-(eval|contract|game|abi)|clap|anyhow|serde_json
 WORLD_VIDEO_DEPS="$(grep -nE 'vibeloom-(video|game|eval|contract)' engine/vibeloom-world/Cargo.toml || true)"
 [ -z "$WORLD_VIDEO_DEPS" ] || hit "vibeloom-world 反向依赖：$WORLD_VIDEO_DEPS"
 
+# F5：vibeloom-asset 依赖白名单（零新增第三方依赖：仅 world + serde/serde_json/sha2）
+ASSET_DEPS="$(grep -vE '^[[:space:]]*(#|\[|name|version|edition|license|$)' engine/vibeloom-asset/Cargo.toml || true)"
+OUT="$(printf '%s\n' "$ASSET_DEPS" | grep -vE '^(vibeloom-world|serde|serde_json|sha2)(\.workspace)?[[:space:]]*=' || true)"
+[ -z "$OUT" ] || hit "vibeloom-asset 依赖越界（零新增第三方依赖）：$OUT"
+# F5：资产层禁浮点（确定性），禁世界反向依赖 asset
+OUT="$(grep -rnE 'f32|f64|sqrt|powf' engine/vibeloom-asset/src || true)"
+[ -z "$OUT" ] || hit "vibeloom-asset 出现浮点：$OUT"
+WORLD_ASSET_DEPS="$(grep -nE 'vibeloom-asset' engine/vibeloom-world/Cargo.toml || true)"
+[ -z "$WORLD_ASSET_DEPS" ] || hit "vibeloom-world 反向依赖 asset（防环）：$WORLD_ASSET_DEPS"
+
 # 5/6) 只读面与投影白名单
 bash scripts/check_no_mut_world.sh || FAIL=1
 bash scripts/check_projection_whitelist.sh || FAIL=1

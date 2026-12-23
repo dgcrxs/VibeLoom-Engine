@@ -46,6 +46,14 @@ const GH_F4_01_FRAME_HASH: &str = "0x67df99196c1c2a70bb527e54ac5a0a3787f4df6541f
 const GH_F4_01_SCENE_HASH: &str = "0x51212913fe80f606c8184b8b49f868cfe90c9199812cfb53e1797a6bd2f0e428";
 const GH_F4_02_SVG_SHA256: &str = "0x6b7a72c8ddf324f9ddc982e16fe39b3bf9094ab63ca99ea5269fc017d7513771";
 
+/// F5 黄金值（`GH-F5-00~04`）：由独立 Python 参考脚本 `scripts/gen_gh_f5.py` 自算，
+/// 并与 Rust 契约/CLI 实测逐字符一致后回填（禁预填、禁改公式凑值）。
+const GH_F5_00: &str = "0x84b0bc6394c6ca6669861541c8f219c4ecb831e93a2b2445230f2f3a4e04e6ad";
+const GH_F5_01: &str = "0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a";
+const GH_F5_02: &str = "0xe84e4466ad4b2f274644aac9894b3cd99d89b35884ed4191535988182b9dc4fc";
+const GH_F5_03: &str = "0x524d186e5fa36469bebd1bb8e0b035c5f4b8747668cdac56146e74826046ea4e";
+const GH_F5_04: &str = "0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a";
+
 pub fn run(root: &Path, seed: Option<i64>, budget: Option<u32>, scenario: &str, script: Option<&Path>, pretty: bool) -> ! {
     match scenario {
         "save-step-restore" => run_save_step_restore(root, seed, budget, pretty),
@@ -53,6 +61,7 @@ pub fn run(root: &Path, seed: Option<i64>, budget: Option<u32>, scenario: &str, 
         "p2-cross-domain" => run_p2_cross_domain(pretty),
         "p3-timeline-video" => run_p3_timeline_video(pretty),
         "f4-readonly-preview" => run_f4_readonly_preview(pretty),
+        "f5-asset-bundle" => run_f5_asset_bundle(pretty),
         _ => fail_error(VlimoError::SchemaInvalid, pretty),
     }
 }
@@ -407,6 +416,11 @@ enum P3Fail {
 impl From<VlimoError> for P3Fail {
     fn from(e: VlimoError) -> Self {
         P3Fail::Err(e)
+    }
+}
+impl From<std::io::Error> for P3Fail {
+    fn from(_: std::io::Error) -> Self {
+        P3Fail::Err(VlimoError::PersistFail)
     }
 }
 
@@ -970,7 +984,7 @@ fn f4_readonly_preview(tmp: &Path) -> Result<Value, P3Fail> {
             other => return Err(f4_fail_hash(expected.code(), &format!("{other:?}"))),
         }
     }
-    let bad_sv = vibeloom_world::World::new(4, 0);
+    let bad_sv = vibeloom_world::World::new(5, 0);
     if vibeloom_contract::observe_project_scene(&bad_sv, None, None) != Err(VlimoError::SchemaVersionUnsupported) {
         return Err(P3Fail::Validate);
     }
@@ -1007,4 +1021,360 @@ fn baseline_desc_f4(b: &BaselineF4) -> String {
         "world_bin_sha={};events_sha={};hash={};tick={};rng_state={};pending={};eval_mode={}",
         b.world_bin_sha, b.events_sha, b.hash, b.tick, b.rng_state, b.pending, b.eval_mode
     )
+}
+
+// ---------------------------------------------------------------------------
+// `verify --scenario f5-asset-bundle`（docs/72 §8.1 / docs/73 §8.5 / docs/75 §8.4）：
+// 自包含临时世界（不读写 --world），覆盖三资产导入 → step → manifest → bundle
+// export/verify/replay、零写断言与 16 个负例；结束清理临时目录。
+// ---------------------------------------------------------------------------
+
+const SAMPLE_GLTF: &str = concat!(
+    r#"{"asset":{"version":"2.0"},"scenes":[{"nodes":[0,1]}],"nodes":[{"mesh":0},{"mesh":0}],"#,
+    r#""meshes":[{"primitives":[{"attributes":{"POSITION":1}}]}],"#,
+    r#""accessors":[{"componentType":5126,"count":1,"type":"SCALAR"},"#,
+    r#"{"componentType":5126,"count":1,"type":"VEC3"},"#,
+    r#"{"componentType":5123,"count":3,"type":"SCALAR"}],"#,
+    r#""buffers":[{"byteLength":12,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAA"}]}"#,
+    "\n"
+);
+
+const SAMPLE_OBJ: &str = concat!(
+    "# VibeLoom F5 sample OBJ\n",
+    "o f5\n",
+    "v 0 0 0\nv 1000 0 0\nv 1000 1000 0\n",
+    "vt 0 0\nvt 1 0\n",
+    "vn 0 0 1\n",
+    "mtllib none.mtl\nusemtl none\n",
+    "f 1/1/1 2/2/1 3/1/1\n"
+);
+
+fn f5_sample_png() -> Vec<u8> {
+    fn push_chunk(out: &mut Vec<u8>, ctype: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(ctype);
+        out.extend_from_slice(data);
+        let mut crc_input = Vec::with_capacity(4 + data.len());
+        crc_input.extend_from_slice(ctype);
+        crc_input.extend_from_slice(data);
+        out.extend_from_slice(&vibeloom_asset::png::crc32(&crc_input).to_be_bytes());
+    }
+    let mut out = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    push_chunk(&mut out, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]);
+    push_chunk(&mut out, b"IDAT", &[0x78, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0x03, 0x00, 0x0A]);
+    push_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn f5_dir_digest(root: &Path) -> String {
+    let mut entries: Vec<String> = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(root) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            let digest = if e.path().is_dir() {
+                f5_dir_digest(&e.path())
+            } else {
+                sha_hex(&std::fs::read(e.path()).unwrap_or_default())
+            };
+            entries.push(format!("{name}:{digest}"));
+        }
+    }
+    entries.sort();
+    sha_hex(entries.join("|").as_bytes())
+}
+
+fn f5_expect_err<T>(got: Result<T, VlimoError>, expected: VlimoError) -> Result<(), P3Fail> {
+    match got {
+        Err(e) if e == expected => Ok(()),
+        _ => Err(P3Fail::Validate),
+    }
+}
+
+fn f5_import_bad(
+    c: &mut Contract, samples: &Path, name: &str, bytes: &[u8], kind_hint: Option<vibeloom_asset::AssetKind>,
+) -> Result<(), P3Fail> {
+    use vibeloom_contract::{AssetApi, AssetImportRequest};
+    let p = samples.join(name);
+    std::fs::write(&p, bytes)?;
+    let got = c.asset_import(&AssetImportRequest { file: p.clone(), kind_hint });
+    f5_expect_err(got, VlimoError::SchemaInvalid)
+}
+
+fn run_f5_asset_bundle(pretty: bool) -> ! {
+    let tmp = std::env::temp_dir().join(format!("vloom_verify_f5_{}_asset_bundle", std::process::id()));
+    let samples = std::env::temp_dir().join(format!("vloom_verify_f5_{}_samples", std::process::id()));
+    let neg = std::env::temp_dir().join(format!("vloom_verify_f5_{}_neg", std::process::id()));
+    let v3 = std::env::temp_dir().join(format!("vloom_verify_f5_{}_v3", std::process::id()));
+    let v5 = std::env::temp_dir().join(format!("vloom_verify_f5_{}_v5", std::process::id()));
+    for p in [&tmp, &samples, &neg, &v3, &v5] {
+        let _ = std::fs::remove_dir_all(p);
+    }
+    let outcome = f5_asset_bundle(&tmp, &samples, &neg, &v3, &v5);
+    for p in [&tmp, &samples, &neg, &v3, &v5] {
+        let _ = std::fs::remove_dir_all(p);
+    }
+    match outcome {
+        Ok(data) => succeed("REPLAY_MATCH", data, pretty),
+        Err(P3Fail::Hash { expected, actual }) => fail_data(
+            "HASH_MISMATCH",
+            "f5-asset-bundle hash diverged",
+            json!({ "scenario": "f5-asset-bundle", "passed": false, "expected": expected, "actual": actual }),
+            6,
+            pretty,
+        ),
+        Err(P3Fail::Validate) => fail_data(
+            "VALIDATE_FAIL",
+            "f5-asset-bundle assertion failed",
+            json!({ "scenario": "f5-asset-bundle", "passed": false }),
+            4,
+            pretty,
+        ),
+        Err(P3Fail::Err(e)) => fail_error(e, pretty),
+    }
+}
+
+fn f5_asset_bundle(
+    tmp: &Path, samples: &Path, neg: &Path, v3: &Path, v5: &Path,
+) -> Result<Value, P3Fail> {
+    use vibeloom_contract::{AssetApi, AssetImportRequest, BundleApi,
+        replay_bundle_bytes, verify_bundle_bytes};
+    use vibeloom_asset::{AssetKind, AssetStore};
+    use crate::commands::frame::write_export_bytes;
+
+    // ① 空 v4 世界 → GH-F5-00
+    let mut c = Contract::init_with_schema_version(tmp, 0, 4)?;
+    let h00 = c.world.hash().to_hex();
+    if h00 != GH_F5_00 {
+        return Err(f4_fail_hash(GH_F5_00, &h00));
+    }
+
+    // ② 内联冻结样例资产字节，写到 tmp 外目录
+    std::fs::create_dir_all(samples)?;
+    let gltf_path = samples.join("f5_sample.gltf");
+    let obj_path = samples.join("f5_sample.obj");
+    let png_path = samples.join("f5_sample.png");
+    std::fs::write(&gltf_path, SAMPLE_GLTF.as_bytes())?;
+    std::fs::write(&obj_path, SAMPLE_OBJ.as_bytes())?;
+    let png_bytes = f5_sample_png();
+    if png_bytes.len() != 67 {
+        return Err(P3Fail::Validate);
+    }
+    std::fs::write(&png_path, &png_bytes)?;
+
+    // ③ 三次 asset_import（gltf → obj → png），均 PENDING
+    for p in [&gltf_path, &obj_path, &png_path] {
+        let r = c.asset_import(&AssetImportRequest { file: p.clone(), kind_hint: None })?;
+        if r.deduped || r.status != "PENDING" {
+            return Err(P3Fail::Validate);
+        }
+    }
+    // ⑨ 存在 pending 时 bundle export → VALIDATE_FAIL
+    f5_expect_err(c.bundle_export(), VlimoError::ValidateFail)?;
+
+    // ⑤ step 1 → GH-F5-01；账本 3 项
+    let h01 = c.step(LeU32::new(1))?.final_hash.to_hex();
+    if h01 != GH_F5_01 {
+        return Err(f4_fail_hash(GH_F5_01, &h01));
+    }
+    let ledger = c.asset_ledger()?;
+    if ledger.asset_count != 3 {
+        return Err(P3Fail::Validate);
+    }
+
+    // ④ 去重导入 gltf（已应用后）→ deduped=true、无新命令、hash 不变
+    let dedup = c.asset_import(&AssetImportRequest { file: gltf_path.clone(), kind_hint: None })?;
+    if !dedup.deduped || dedup.status != "APPLIED" || dedup.asset_id != "n1"
+        || dedup.cmd_id.is_some() || dedup.world_hash != GH_F5_01
+    {
+        return Err(P3Fail::Validate);
+    }
+
+    // ⑥ asset_ledger / asset_manifest（两次字节相同，哈希 == GH-F5-02）
+    let m1 = c.asset_manifest()?;
+    let m2 = c.asset_manifest()?;
+    if m1.json != m2.json || m1.manifest.manifest_hash != GH_F5_02 {
+        return Err(f4_fail_hash(GH_F5_02, &m1.manifest.manifest_hash));
+    }
+    let m_file = std::fs::read(samples.join("m.json")).unwrap_or_default();
+    if m_file.is_empty() {
+        // 首次落盘仅用于零写断言基线，不作为命令产物
+        std::fs::write(samples.join("m.json"), vibeloom_asset::manifest_file_bytes(&m1.manifest)?)?;
+    }
+    let m_manifest_json = format!("{}\n", m1.json);
+    if m_manifest_json.contains("render_settings") || m_manifest_json.contains("\"path\"") {
+        return Err(P3Fail::Validate);
+    }
+
+    // ⑦ bundle export（两次字节相同，哈希 == GH-F5-03）
+    let b1 = c.bundle_export()?;
+    let b2 = c.bundle_export()?;
+    if b1.json != b2.json || b1.bundle_hash != GH_F5_03 {
+        return Err(f4_fail_hash(GH_F5_03, &b1.bundle_hash));
+    }
+    let bundle_path = samples.join("bundle.json");
+    write_export_bytes(&bundle_path, b1.json.as_bytes())?;
+
+    // ⑧ bundle_verify / ⑨ bundle_replay
+    let rep = verify_bundle_bytes(b1.json.as_bytes()).map_err(|_| P3Fail::Validate)?;
+    if !rep.verified || !rep.checks.all_true() || rep.bundle_hash != GH_F5_03 {
+        return Err(f4_fail_hash(GH_F5_03, &rep.bundle_hash));
+    }
+    let r1 = replay_bundle_bytes(b1.json.as_bytes(), None).map_err(|_| P3Fail::Validate)?;
+    let expect = LogicalHash::from_hex(GH_F5_01)?;
+    let r2 = replay_bundle_bytes(b1.json.as_bytes(), Some(&expect)).map_err(|_| P3Fail::Validate)?;
+    if r1.rebuilt_hash != GH_F5_04 || r2.rebuilt_hash != GH_F5_04
+        || !r1.matched || !r2.matched || GH_F5_04 != GH_F5_01
+    {
+        return Err(f4_fail_hash(GH_F5_04, &r1.rebuilt_hash));
+    }
+
+    // ⑩ 零写断言（V-F5-06..09 前后的 7 项基线 + assets/ 目录 + bundle 文件 sha）
+    let baseline = capture_baseline_f4(tmp, &c);
+    let assets_digest = f5_dir_digest(&tmp.join(".vibeloom/assets"));
+    let bundle_sha = sha_hex(b1.json.as_bytes());
+    let _ = c.asset_ledger()?;
+    let _ = c.asset_manifest()?;
+    let _ = c.bundle_export()?;
+    let _ = verify_bundle_bytes(b1.json.as_bytes());
+    let _ = replay_bundle_bytes(b1.json.as_bytes(), Some(&expect));
+    if capture_baseline_f4(tmp, &c) != baseline
+        || f5_dir_digest(&tmp.join(".vibeloom/assets")) != assets_digest
+        || sha_hex(&std::fs::read(&bundle_path)?) != bundle_sha
+    {
+        return Err(P3Fail::Validate);
+    }
+    let baseline_desc = baseline_desc_f4(&baseline);
+
+    // ⑪ 16 个负例（全部零副作用）
+
+    // ① glTF 外部 uri
+    f5_import_bad(&mut c, samples, "bad_uri.gltf", br#"{"asset":{"version":"2.0"},"buffers":[{"uri":"external.bin"}]}"#, None)?;
+    // ② asset.version = "1.0"
+    f5_import_bad(&mut c, samples, "bad_ver.gltf", br#"{"asset":{"version":"1.0"}}"#, None)?;
+    // ③ .glb（二进制体 + --kind gltf）
+    f5_import_bad(&mut c, samples, "bad.glb", b"glTF\x02\x00\x00\x00\x00\x00\x00\x00", Some(AssetKind::Gltf))?;
+    // ④ OBJ 含 0x80
+    f5_import_bad(&mut c, samples, "bad.obj", b"v 0 0 0\n\x80\n", None)?;
+    // ⑤ PNG CRC 篡改
+    let mut bad_png = png_bytes.clone();
+    let crc_pos = bad_png.len() - 32 - 4; // 篡改 IDAT chunk CRC 区域附近（IEND CRC 前一字节）
+    bad_png[crc_pos] ^= 0xFF;
+    f5_import_bad(&mut c, samples, "bad_crc.png", &bad_png, None)?;
+    // ⑥ PNG 截断 / IEND 后尾随字节
+    f5_import_bad(&mut c, samples, "trunc.png", &png_bytes[..png_bytes.len() - 1], None)?;
+    let mut tail_png = png_bytes.clone();
+    tail_png.push(0x00);
+    f5_import_bad(&mut c, samples, "tail.png", &tail_png, None)?;
+    // ⑦ 单资产 > 8 MiB
+    let big_path = samples.join("big.gltf");
+    let big = vec![b' '; 8_388_609usize];
+    std::fs::write(&big_path, &big)?;
+    f5_expect_err(c.asset_import(&AssetImportRequest { file: big_path.clone(), kind_hint: None }), VlimoError::BudgetExceeded)?;
+    std::fs::remove_file(&big_path)?;
+    // ⑧ PNG chunks > 4096
+    let mut many = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    fn push_chunk(out: &mut Vec<u8>, ctype: &[u8; 4], data: &[u8]) {
+        out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        out.extend_from_slice(ctype);
+        out.extend_from_slice(data);
+        let mut ci = Vec::with_capacity(4 + data.len());
+        ci.extend_from_slice(ctype);
+        ci.extend_from_slice(data);
+        out.extend_from_slice(&vibeloom_asset::png::crc32(&ci).to_be_bytes());
+    }
+    push_chunk(&mut many, b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 0, 0, 0]);
+    for _ in 0..4095 { push_chunk(&mut many, b"tEXt", &[]); }
+    push_chunk(&mut many, b"IDAT", &[0x78, 0x01, 0x01, 0x00, 0x00, 0xFF, 0xFF, 0x03, 0x00, 0x0A]);
+    push_chunk(&mut many, b"IEND", &[]);
+    let many_path = samples.join("many.png");
+    std::fs::write(&many_path, &many)?;
+    f5_expect_err(c.asset_import(&AssetImportRequest { file: many_path.clone(), kind_hint: None }), VlimoError::BudgetExceeded)?;
+    std::fs::remove_file(&many_path)?;
+    // ⑩ --out 落 .vibeloom/
+    f5_expect_err(crate::commands::frame::guard_out_path(tmp, &tmp.join(".vibeloom/x.json")), VlimoError::ParamType)?;
+    // ⑯ init --schema-version 5 → ERR_SCHEMA_INVALID 且不建目录
+    f5_expect_err(Contract::init_with_schema_version(v5, 0, 5), VlimoError::SchemaInvalid)?;
+    if v5.join(".vibeloom").exists() {
+        return Err(P3Fail::Validate);
+    }
+    // ⑮ 世界 sv=3 提交 Asset → ERR_SCHEMA_VERSION_UNSUPPORTED
+    let mut c3 = Contract::init_with_schema_version(v3, 0, 3)?;
+    let sha3: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(SAMPLE_GLTF.as_bytes()).into();
+    let payload = CommandPayload::NodeAdd {
+        kind: NodeType::Asset,
+        params: vibeloom_asset::asset_params(AssetKind::Gltf, sha3, SAMPLE_GLTF.len() as i64)?,
+    };
+    let cmd3 = txn::make_command(CmdId::new(""), payload, c3.world.tick, 10);
+    f5_expect_err(c3.submit(cmd3), VlimoError::SchemaVersionUnsupported)?;
+
+    // ⑪⑫ blob 删除 / 篡改（在独立副本 neg 上，不污染主世界）
+    let neg_store = vibeloom_world::SnapshotStore::new(neg);
+    std::fs::create_dir_all(neg_store.vibeloom_dir())?;
+    std::fs::copy(tmp.join(".vibeloom/world.bin"), neg_store.world_bin())?;
+    std::fs::copy(tmp.join(".vibeloom/events.log"), neg_store.events_log())?;
+    let neg_assets = AssetStore::from_store(&neg_store).assets_dir();
+    std::fs::create_dir_all(&neg_assets)?;
+    for e in std::fs::read_dir(tmp.join(".vibeloom/assets"))?.flatten() {
+        std::fs::copy(e.path(), neg_assets.join(e.file_name()))?;
+    }
+    let c_neg = Contract::open(neg, 0, None, None)?;
+    let first_blob = std::fs::read_dir(&neg_assets)?.flatten().next().ok_or(P3Fail::Validate)?.path();
+    let saved_blob = std::fs::read(&first_blob)?;
+    std::fs::remove_file(&first_blob)?;
+    f5_expect_err(c_neg.asset_manifest(), VlimoError::RestoreFail)?;
+    f5_expect_err(c_neg.bundle_export(), VlimoError::RestoreFail)?;
+    std::fs::write(&first_blob, &saved_blob)?;
+    let mut tampered = saved_blob.clone();
+    tampered[0] ^= 0xFF;
+    std::fs::write(&first_blob, &tampered)?;
+    f5_expect_err(c_neg.asset_manifest(), VlimoError::HashMismatch)?;
+    let locator = vibeloom_contract::asset::manifest_for(
+        &c_neg.world, &AssetStore::from_store(&c_neg.store)
+    ).err().and_then(|f| f.failed);
+    if locator.as_deref().map(|s| s.starts_with("blob:0x")) != Some(true) {
+        return Err(P3Fail::Validate);
+    }
+    std::fs::write(&first_blob, &saved_blob)?;
+
+    // ⑬ 事件链断（改 events[1].chain_hash）→ HASH_MISMATCH / event_chain
+    // 逐字节替换（保持 canonical 键序与长度）；末条 chain_hash 同时出现在 events[1] 与 event_chain_head
+    let head: String = serde_json::from_slice::<serde_json::Value>(b1.json.as_bytes())
+        .ok()
+        .and_then(|v| v["event_chain_head"].as_str().map(|s| s.to_string()))
+        .ok_or(P3Fail::Validate)?;
+    let broken_bytes = b1.json.replace(&head, &format!("0x{}", "11".repeat(32)));
+    if broken_bytes.len() != b1.json.len() {
+        return Err(P3Fail::Validate);
+    }
+    match verify_bundle_bytes(broken_bytes.as_bytes()) {
+        Err(f) if f.failed == Some("event_chain") => {}
+        other => return Err(f4_fail_hash("event_chain", &format!("{other:?}"))),
+    }
+    // ⑭ --expect 错值 → HASH_MISMATCH (data={rebuilt_hash, expected})
+    let wrong = LogicalHash::from_hex(&format!("0x{}", "22".repeat(32)))?;
+    match replay_bundle_bytes(b1.json.as_bytes(), Some(&wrong)) {
+        Err(f) if f.rebuilt_hash == Some(GH_F5_01.to_string())
+            && f.expected == Some(wrong.to_hex()) => {}
+        other => return Err(f4_fail_hash("expect mismatch", &format!("{other:?}"))),
+    }
+
+    // ⑫ 主世界基线零变化
+    if capture_baseline_f4(tmp, &c) != baseline {
+        return Err(P3Fail::Validate);
+    }
+
+    Ok(json!({
+        "scenario": "f5-asset-bundle",
+        "passed": true,
+        "expected": GH_F5_03,
+        "actual": b1.bundle_hash,
+        "gh_f5_00": GH_F5_00,
+        "gh_f5_01": GH_F5_01,
+        "gh_f5_02": GH_F5_02,
+        "gh_f5_03": GH_F5_03,
+        "gh_f5_04": GH_F5_04,
+        "manifest_hash": m1.manifest.manifest_hash,
+        "rebuilt_hash": r1.rebuilt_hash,
+        "baseline": baseline_desc,
+    }))
 }

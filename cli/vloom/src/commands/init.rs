@@ -12,7 +12,7 @@ pub fn run(root: &Path, seed: i64, schema_version: u32, pretty: bool) -> ! {
             "hash": c.world.hash().to_hex(),
             "schema_version": c.world.schema_version.value(),
         }), pretty),
-        Err(VlimoError::SchemaInvalid) if !(1..=3).contains(&schema_version) => {
+        Err(VlimoError::SchemaInvalid) if !(1..=4).contains(&schema_version) => {
             fail_with("ERR_SCHEMA_INVALID", "ERR_SCHEMA_INVALID", 2, pretty);
         }
         Err(e) => fail_error(e, pretty),

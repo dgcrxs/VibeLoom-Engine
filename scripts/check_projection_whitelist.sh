@@ -69,4 +69,49 @@ if [ "$SEP_LEN" != "1" ]; then
   exit 1
 fi
 
+# F5 追加：逻辑投影函数体不得出现 Asset（防投影分叉，docs/73 §11.5）
+PROJ_ASSET="$(printf '%s\n' "$BODY" | grep -nE '\bAsset\b' || true)"
+if [ -n "$PROJ_ASSET" ]; then
+  echo "GATE_FAIL: logical_state_projection 出现 Asset：" >&2
+  echo "$PROJ_ASSET" >&2
+  exit 1
+fi
+# F5 追加：两个独立哈希域字面量各恰 1 处
+for PAIR in \
+  'engine/vibeloom-asset/src/hash.rs:ASSET_MANIFEST_DOMAIN_SEP:b"VIBELOOM_ASSET_MANIFEST_V1"' \
+  'engine/vibeloom-asset/src/hash.rs:BUNDLE_DOMAIN_SEP:b"VIBELOOM_BUNDLE_V1"'; do
+  FILE="$(echo "$PAIR" | cut -d: -f1)"
+  NAME="$(echo "$PAIR" | cut -d: -f2)"
+  LIT="$(echo "$PAIR" | cut -d: -f3)"
+  CNT="$(grep -c "${NAME}: &\[u8\] = ${LIT}" "$FILE" || true)"
+  if [ "$CNT" != "1" ]; then
+    echo "GATE_FAIL: ${NAME} 必须为字面量 ${LIT}（实测 $CNT 处）" >&2
+    exit 1
+  fi
+done
+# F5 追加：ManifestPreimage 恰 6 字段、BundlePreimage 恰 8 字段，均排除自身与 render_settings
+for PAIR in 'ManifestPreimage:6:manifest_hash|render_settings' 'BundlePreimage:8:bundle_hash|render_settings'; do
+  NAME="$(echo "$PAIR" | cut -d: -f1)"
+  N="$(echo "$PAIR" | cut -d: -f2)"
+  BAD="$(echo "$PAIR" | cut -d: -f3)"
+  B="$(awk "/pub struct ${NAME}/{flag=1} flag{print} flag && /^}$/{exit}" engine/vibeloom-asset/src/hash.rs)"
+  C="$(printf '%s\n' "$B" | grep -cE '^[[:space:]]*pub [a-z_]+:' || true)"
+  if [ "$C" != "$N" ]; then
+    echo "GATE_FAIL: ${NAME} 必须恰 ${N} 字段（实测 $C）" >&2
+    exit 1
+  fi
+  H="$(printf '%s\n' "$B" | grep -nE "$BAD" || true)"
+  if [ -n "$H" ]; then
+    echo "GATE_FAIL: ${NAME} 出现排除字段：$H" >&2
+    exit 1
+  fi
+done
+# SnapshotPayload 固定 10 字段
+SPAY_FIELDS="$(awk '/pub struct SnapshotPayload/{flag=1} flag{print} flag && /^}$/{exit}' \
+  engine/vibeloom-world/src/types.rs | grep -cE '^[[:space:]]*pub [a-z_]+:' || true)"
+if [ "$SPAY_FIELDS" != "10" ]; then
+  echo "GATE_FAIL: SnapshotPayload 必须恰 10 字段（实测 $SPAY_FIELDS）" >&2
+  exit 1
+fi
+
 echo "GATE_PASS: check_projection_whitelist (projection 6 字段 / NodeProjection 3 字段 / SceneProjection 10 字段，无派生字段泄露)"

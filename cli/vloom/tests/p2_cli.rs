@@ -8,6 +8,7 @@ const BIN: &str = env!("CARGO_BIN_EXE_vloom");
 const GH_01: &str = "0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1";
 const GH_02: &str = "0x19e525c1f2bcf1df50ab4a4af40180b0609e97465215af2a38b46bda77a3b984";
 const GH_P3_00: &str = "0x316c5569c013dfe16bddf5ce78017ce0e305cdf2874441ab639eb803371c7274";
+const GH_F5_00: &str = "0x84b0bc6394c6ca6669861541c8f219c4ecb831e93a2b2445230f2f3a4e04e6ad";
 const GH_P2_03: &str = "0x291427c9dbcbc20b460a6418163b687c979d8f7cab55818be11407574164d15c";
 
 fn tmp(name: &str) -> PathBuf {
@@ -59,15 +60,15 @@ fn add_p2_world(w: &Path) {
     assert_eq!(c, 0, "step 1: {v}");
 }
 
-/// T-P2-24 / T-P3-27（docs/52 §八 口径变更）：`init` 默认 sv=3（GH-P3-00）；
-/// `--schema-version 2|1` 复现 GH-02/GH-01；`4` → ERR_SCHEMA_INVALID(exit 2)。
+/// T-P2-24 / T-P3-27（docs/52 §八 + docs/72 C-1/C-3）：`init` 默认 sv=4（GH-F5-00）；
+/// `--schema-version 3|2|1` 复现 GH-P3-00/GH-02/GH-01；`5` → ERR_SCHEMA_INVALID(exit 2)。
 #[test]
 fn cli_init_schema_version() {
     let w = tmp("init_default");
     let (c, v) = run(&w, &["init"]);
     assert_eq!(c, 0);
-    assert_eq!(v["data"]["schema_version"], 3);
-    assert_eq!(v["data"]["hash"], GH_P3_00);
+    assert_eq!(v["data"]["schema_version"], 4);
+    assert_eq!(v["data"]["hash"], GH_F5_00);
     let _ = std::fs::remove_dir_all(&w);
 
     let w2 = tmp("init_sv2");
@@ -85,7 +86,7 @@ fn cli_init_schema_version() {
     let _ = std::fs::remove_dir_all(&w1);
 
     let w3 = tmp("init_sv3_bad");
-    let (c, v) = run(&w3, &["init", "--schema-version", "4"]);
+    let (c, v) = run(&w3, &["init", "--schema-version", "5"]);
     assert_eq!(c, 2, "越界版本退出码 2: {v}");
     assert_eq!(code_of(&v), "ERR_SCHEMA_INVALID");
     assert!(!w3.join(".vibeloom").exists(), "越界版本不得创建 .vibeloom");

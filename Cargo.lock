@@ -483,19 +483,31 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vibeloom-abi"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "vibeloom-world",
 ]
 
 [[package]]
+name = "vibeloom-asset"
+version = "0.5.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "vibeloom-world",
+]
+
+[[package]]
 name = "vibeloom-contract"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "postcard",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 1.0.69",
+ "vibeloom-asset",
  "vibeloom-eval",
  "vibeloom-game",
  "vibeloom-observe",
@@ -505,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "vibeloom-eval"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "postcard",
  "serde",
@@ -519,7 +531,7 @@ dependencies = [
 
 [[package]]
 name = "vibeloom-game"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "vibeloom-geom",
@@ -528,11 +540,11 @@ dependencies = [
 
 [[package]]
 name = "vibeloom-geom"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "vibeloom-observe"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "postcard",
  "serde",
@@ -544,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "vibeloom-video"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "postcard",
  "serde",
@@ -555,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "vibeloom-world"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "postcard",
  "serde",
@@ -566,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "vloom"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -576,6 +588,7 @@ dependencies = [
  "sha2",
  "thiserror 1.0.69",
  "vibeloom-abi",
+ "vibeloom-asset",
  "vibeloom-contract",
  "vibeloom-eval",
  "vibeloom-world",

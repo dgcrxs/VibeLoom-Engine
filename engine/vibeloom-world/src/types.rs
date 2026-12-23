@@ -145,8 +145,13 @@ code_enum!(NodeType {
     Const = 0, Add = 1, Sub = 2, Mul = 3, Neg = 4,
     Box = 5, Actor = 6, MoveRule = 7, Goal = 8,
     // P3 只追加 disc 9..11（docs/51 §二 / docs/52 §5.1）
-    Camera = 9, Keyframe = 10, Compositor = 11
+    Camera = 9, Keyframe = 10, Compositor = 11,
+    // F5 只追加 disc 12（docs/72 FR-F5-02 / docs/74 §3.1）
+    Asset = 12
 });
+
+/// F5 单资产字节上限（8 MiB，护栏阈值唯一源；docs/73 §9.2 / docs/74 §9.1）。
+pub const ASSET_MAX_BYTES: i64 = 8_388_608;
 code_enum!(EvalMode { Edit = 0, Sim = 1, Render = 2 });
 code_enum!(CommandKind { NodeAdd = 0, NodeRemove = 1, SetParam = 2, Link = 3, Unlink = 4, Step = 5 });
 code_enum!(CommandStatus { Pending = 0, Applied = 1, Rejected = 2, BudgetQueued = 3 });
@@ -178,6 +183,7 @@ impl NodeType {
             Self::Camera => "camera",
             Self::Keyframe => "keyframe",
             Self::Compositor => "compositor",
+            Self::Asset => "asset",
         }
     }
 
@@ -197,6 +203,7 @@ impl NodeType {
             Self::Camera,
             Self::Keyframe,
             Self::Compositor,
+            Self::Asset,
         ] {
             if k.code_name() == low {
                 return Ok(k);
@@ -215,10 +222,18 @@ impl NodeType {
         matches!(self, Self::Camera | Self::Keyframe | Self::Compositor)
     }
 
-    /// 准入的 `min_schema_version` 单调阶（docs/52 A-52-02）：0..4→1、5..8→2、9..11→3。
+    /// F5 追加的节点类型（disc 12，docs/72 FR-F5-02）。
+    pub fn is_f5(self) -> bool {
+        matches!(self, Self::Asset)
+    }
+
+    /// 准入的 `min_schema_version` 单调阶（docs/52 A-52-02 / docs/73 A-F5-17）：
+    /// 0..4→1、5..8→2、9..11→3、12→4。
     /// 准入判定为 `world.schema_version < kind.min_schema_version()`（单一判定源）。
     pub fn min_schema_version(self) -> u32 {
-        if self.is_p3() {
+        if self.is_f5() {
+            4
+        } else if self.is_p3() {
             3
         } else if self.is_p2() {
             2
@@ -240,6 +255,8 @@ impl NodeType {
             Self::Camera => &["x", "y", "z", "tx", "ty", "tz", "far", "half_span"],
             Self::Keyframe => &["t", "x", "y", "z", "tx", "ty", "tz"],
             Self::Compositor => &["w", "h", "frames", "t0", "dt"],
+            // F5：声明序 == UTF-8 字节序 == BTreeMap 迭代序（docs/73 A-F5-15）
+            Self::Asset => &["av", "h0", "h1", "h2", "h3", "kind", "len"],
         }
     }
 
@@ -330,6 +347,22 @@ impl NodeType {
                     return Err(VlimoError::ParamType);
                 }
             }
+            // F5 Asset：7 键闭合，单键约束（h0..h3 任意 i64，跨键语义由资产层校验）
+            (NodeType::Asset, "av") => {
+                if v != 1 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Asset, "kind") => {
+                if !(0..=2).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Asset, "len") => {
+                if !(1..=ASSET_MAX_BYTES).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -345,6 +378,8 @@ impl NodeType {
             // P3：Camera 无输入端口；Keyframe/Compositor 语义必填 `camera`（docs/53 §2.1）
             Self::Camera => &[],
             Self::Keyframe | Self::Compositor => &["camera"],
+            // F5：Asset 为描述符节点，无输入端口（docs/72 FR-F5-02）
+            Self::Asset => &[],
         }
     }
 }
@@ -655,6 +690,7 @@ mod tests {
     #[test]
     fn discriminant_lock() {
         assert_eq!(NodeType::Const as u32, 0);
+        assert_eq!(NodeType::Asset as u32, 12);
         assert_eq!(NodeType::Add as u32, 1);
         assert_eq!(NodeType::Sub as u32, 2);
         assert_eq!(NodeType::Mul as u32, 3);

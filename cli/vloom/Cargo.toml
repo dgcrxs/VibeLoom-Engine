@@ -12,6 +12,7 @@ path = "src/main.rs"
 vibeloom-world.workspace = true
 vibeloom-eval.workspace = true
 vibeloom-contract.workspace = true
+vibeloom-asset.workspace = true
 vibeloom-abi.workspace = true
 clap.workspace = true
 serde.workspace = true

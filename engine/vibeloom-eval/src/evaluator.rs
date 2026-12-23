@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use vibeloom_world::{
-    compute_logical_hash, CanonStr, LeI128, LeU32, LeU64, LogicalHash, NodeId, NodeType, VlimoError,
+    compute_logical_hash, CanonStr, LeI128, LeI64, LeU32, LeU64, LogicalHash, NodeId, NodeType, VlimoError,
     World,
 };
 
@@ -62,6 +62,11 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
         vibeloom_world::NodeType::Compositor => {
             Ok(Some(vibeloom_video::eval::compositor_output(&node.params)? as i128))
         }
+        // F5：Asset 为描述符节点（docs/73 A-F5-16），输出 params["kind"]；
+        // 范围校验唯一权威在 NodeType::validate_param_value，value_cache 不进逻辑哈希。
+        vibeloom_world::NodeType::Asset => {
+            Ok(Some(asset_kind_param(&node.params)? as i128))
+        }
         kind => {
             let mut vals: BTreeMap<&str, i128> = BTreeMap::new();
             for port in kind.input_ports() {
@@ -99,6 +104,14 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
             Ok(Some(narrowed as i128))
         }
     }
+}
+
+/// F5 Asset 描述符求值：读取 `kind` 键，缺键 → `ERR_PARAM_TYPE`（不做范围校验）。
+fn asset_kind_param(params: &BTreeMap<CanonStr, LeI64>) -> Result<i64, VlimoError> {
+    params
+        .get(&CanonStr::new("kind"))
+        .map(|v| v.value())
+        .ok_or(VlimoError::ParamType)
 }
 
 /// 派生缓存指纹（不进哈希/快照，检测未变更节点复用）。

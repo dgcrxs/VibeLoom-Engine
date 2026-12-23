@@ -1,0 +1,11 @@
+# VibeLoom F5 sample OBJ
+o f5
+v 0 0 0
+v 1000 0 0
+v 1000 1000 0
+vt 0 0
+vt 1 0
+vn 0 0 1
+mtllib none.mtl
+usemtl none
+f 1/1/1 2/2/1 3/1/1

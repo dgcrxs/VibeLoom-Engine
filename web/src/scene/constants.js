@@ -10,8 +10,8 @@ export const FORMAT_VERSION = 1;
 /** 支持的场景描述 schema_version（从 1 起只追加） */
 export const SUPPORTED_SCENE_SCHEMA_VERSIONS = Object.freeze([1]);
 
-/** 支持的源 World schema_version */
-export const SUPPORTED_WORLD_SCHEMA_VERSIONS = Object.freeze([1, 2, 3]);
+/** 支持的源 World schema_version（F5 追加 4，docs/72 FR-F5-13 / docs/73 §11.1） */
+export const SUPPORTED_WORLD_SCHEMA_VERSIONS = Object.freeze([1, 2, 3, 4]);
 
 /** scene_hash 独立域串（17 字节，裸拼、无长度前缀） */
 export const SCENE_DOMAIN_SEP = 'VIBELOOM_SCENE_V1';
@@ -130,7 +130,7 @@ export const COPY = Object.freeze({
     copy: '复制',
     copied: '已复制',
     errors: Object.freeze({
-      ERR_SCHEMA_VERSION_UNSUPPORTED: '✖ 不支持的 schema_version，仅支持场景描述 v1 / World v1~3 · 已拒绝加载，未写入任何状态 · 请用 vloom preview 重新导出',
+      ERR_SCHEMA_VERSION_UNSUPPORTED: '✖ 不支持的 schema_version，仅支持场景描述 v1 / World v1~4 · 已拒绝加载，未写入任何状态 · 请用 vloom preview 重新导出',
       ERR_SCHEMA_INVALID: '✖ 场景描述 JSON 非法：{field} · 已拒绝加载，未写入任何状态 · 保持上一有效画面或请修正后重新选择',
       BUDGET_EXCEEDED: '⚠ 场景规模超出预览上限 · 已拒绝渲染，未写入任何状态 · 请缩小场景后重新导出',
       ERR_PARAM_TYPE: '✖ 时间参数非法：t 必须为非负整数毫秒 · 保持上一有效帧，未写入任何状态 · 请输入 t ≥ 0',
@@ -184,7 +184,7 @@ export const COPY = Object.freeze({
     copy: 'Copy',
     copied: 'Copied',
     errors: Object.freeze({
-      ERR_SCHEMA_VERSION_UNSUPPORTED: 'Unsupported schema_version (scene v1 / World v1–3 only) · Load rejected, no state written · Re-export via vloom preview',
+      ERR_SCHEMA_VERSION_UNSUPPORTED: 'Unsupported schema_version (scene v1 / World v1–4 only) · Load rejected, no state written · Re-export via vloom preview',
       ERR_SCHEMA_INVALID: 'Invalid scene-description JSON: {field} · Load rejected, no state written · Last valid view kept; fix and re-select',
       BUDGET_EXCEEDED: 'Scene exceeds preview size limit · Render rejected, no state written · Reduce scene and re-export',
       ERR_PARAM_TYPE: 'Invalid time parameter: t must be a non-negative integer in ms · Last valid frame kept, no state written · Enter t ≥ 0',

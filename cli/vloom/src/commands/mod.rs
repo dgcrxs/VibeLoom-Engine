@@ -1,3 +1,5 @@
+pub mod asset;
+pub mod bundle;
 pub mod frame;
 pub mod graph;
 pub mod init;

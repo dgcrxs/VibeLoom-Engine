@@ -1,0 +1,69 @@
+{
+  "gh_f5": {
+    "00": "0x84b0bc6394c6ca6669861541c8f219c4ecb831e93a2b2445230f2f3a4e04e6ad",
+    "01": "0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a",
+    "02": "0xe84e4466ad4b2f274644aac9894b3cd99d89b35884ed4191535988182b9dc4fc",
+    "03": "0x524d186e5fa36469bebd1bb8e0b035c5f4b8747668cdac56146e74826046ea4e",
+    "04": "0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a"
+  },
+  "constants": {
+    "ASSET_MANIFEST_DOMAIN_SEP_LEN": 26,
+    "ASSET_MANIFEST_DOMAIN_SEP_HEX": "564942454c4f4f4d5f41535345545f4d414e49464553545f5631",
+    "BUNDLE_DOMAIN_SEP_LEN": 18,
+    "BUNDLE_DOMAIN_SEP_HEX": "564942454c4f4f4d5f42554e444c455f5631"
+  },
+  "vectors": {
+    "V-H-01": [
+      -2039914840885289964,
+      -7278955230309402332,
+      2859295262623109964,
+      -6587190536697628587
+    ],
+    "V-H-02": [
+      -5010229573455851542,
+      4702110809750118947,
+      -5763655742878418276,
+      -5471592751118150227
+    ]
+  },
+  "digests": {
+    "gltf": {
+      "format": "gltf",
+      "scenes": 1,
+      "nodes": 2,
+      "meshes": 1,
+      "accessors": 3,
+      "buffers": 1
+    },
+    "obj": {
+      "format": "obj",
+      "v": 3,
+      "vt": 2,
+      "vn": 1,
+      "f": 1
+    },
+    "png": {
+      "format": "png",
+      "width": 1,
+      "height": 1,
+      "bit_depth": 8,
+      "color_type": 0,
+      "compression": 0,
+      "filter": 0,
+      "interlace": 0,
+      "chunks": 3
+    }
+  },
+  "sample": {
+    "byte_len": {
+      "gltf": 396,
+      "obj": 134,
+      "png": 67
+    },
+    "sha256": {
+      "gltf": "0x7fbef200c8fb8673c57e9636f8d40ee1be0ffe788cb5fddd283a401ba3a88b15",
+      "obj": "0x10ae91fd8a0fba80ad8b97bf17399cccfa132c18b58c1828868863182d70237e",
+      "png": "0x5aec9a33cb176025b472af835ad27a2aa12fe4f10bf651fd496393c9e5b93fb4"
+    }
+  }
+}

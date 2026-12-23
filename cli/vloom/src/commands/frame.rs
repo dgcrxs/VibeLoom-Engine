@@ -141,6 +141,12 @@ pub fn guard_out_path(world_root: &Path, out: &Path) -> Result<(), VlimoError> {
 /// 任一步失败 → `PERSIST_FAIL`，且**不留下半截产物**（临时文件清理、目标文件保持原样）。
 /// 返回写入的字节数（含末尾 LF）。
 pub fn write_export_file(out: &Path, expected: &str) -> Result<u64, VlimoError> {
+    write_export_bytes(out, expected.as_bytes())
+}
+
+/// 原子导出写盘（二进制/文本共用）：临时文件 → fsync → 原子 rename → 读回校验。
+/// 不改 `guard_out_path`；文本调用方负责追加恰一个 LF，二进制（asset export）传原始字节。
+pub fn write_export_bytes(out: &Path, expected: &[u8]) -> Result<u64, VlimoError> {
     let file_name = out.file_name().ok_or(VlimoError::PersistFail)?;
     let parent = out.parent().filter(|p| !p.as_os_str().is_empty());
     if let Some(p) = parent {
@@ -156,7 +162,7 @@ pub fn write_export_file(out: &Path, expected: &str) -> Result<u64, VlimoError> 
         Some(p) => p.join(&tmp_name),
         None => PathBuf::from(&tmp_name),
     };
-    let bytes = expected.as_bytes();
+    let bytes = expected;
     let write_step = (|| -> Result<(), VlimoError> {
         let mut f = File::create(&tmp).map_err(|_| VlimoError::PersistFail)?;
         f.write_all(bytes).map_err(|_| VlimoError::PersistFail)?;
@@ -174,7 +180,7 @@ pub fn write_export_file(out: &Path, expected: &str) -> Result<u64, VlimoError> 
         let _ = fs::remove_file(&tmp);
         return Err(VlimoError::PersistFail);
     }
-    // 读回校验（仅校验，不解析、不入状态；本轮无 import，X3-12）
+    // 读回校验（仅校验，不解析、不入状态）
     let back = fs::read(out).map_err(|_| VlimoError::PersistFail)?;
     if back != bytes {
         let _ = fs::remove_file(out);

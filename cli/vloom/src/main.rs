@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "vloom", version = "0.4.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
+#[command(name = "vloom", version = "0.5.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
 struct Cli {
     /// World 工作区目录（缺省当前目录）
     #[arg(long, global = true, default_value = ".")]
@@ -29,9 +29,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// 初始化空 World（默认 schema_version=3；`--schema-version 1|2` 复现 v0.1/v0.2 黄金值）
+    /// 初始化空 World（默认 schema_version=4；`--schema-version 1|2|3` 复现旧黄金值）
     Init {
-        #[arg(long = "schema-version", default_value_t = 3)]
+        #[arg(long = "schema-version", default_value_t = 4)]
         schema_version: u32,
     },
     /// 节点管理
@@ -143,6 +143,63 @@ enum Cmd {
         scenario: String,
         #[arg(long)]
         script: Option<PathBuf>,
+    },
+    /// 资产账本（F5）：import / list / export / manifest
+    Asset {
+        #[command(subcommand)]
+        action: AssetCmd,
+    },
+    /// 可复现创作包（F5）：export / verify / replay（verify/replay 忽略 --world）
+    Bundle {
+        #[command(subcommand)]
+        action: BundleCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum AssetCmd {
+    /// 导入外部资产并登记 Asset 描述符节点
+    Import {
+        #[arg(long)]
+        file: PathBuf,
+        /// 严格小写 gltf|obj|png（缺省由扩展名判定）
+        #[arg(long)]
+        kind: Option<String>,
+    },
+    /// 只读资产账本视图
+    List,
+    /// 只读取单资产原始字节并写出
+    Export {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// 只读生成确定性 manifest 并写出
+    Manifest {
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum BundleCmd {
+    /// 只读导出可复现创作包
+    Export {
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// 只读校验外部 bundle（完全忽略 --world，零写盘）
+    Verify {
+        #[arg(long)]
+        bundle: PathBuf,
+    },
+    /// 只读隔离回放（完全忽略 --world，零写盘）
+    Replay {
+        #[arg(long)]
+        bundle: PathBuf,
+        #[arg(long)]
+        expect: Option<String>,
     },
 }
 
@@ -261,5 +318,26 @@ fn main() {
             script.as_deref(),
             pretty,
         ),
+        Cmd::Asset { action } => match action {
+            AssetCmd::Import { file, kind } => {
+                commands::asset::import_cmd(root, seed, budget, &file, kind.as_deref(), pretty)
+            }
+            AssetCmd::List => commands::asset::list_cmd(root, seed, budget, pretty),
+            AssetCmd::Export { id, out } => {
+                commands::asset::export_cmd(root, seed, budget, &id, &out, pretty)
+            }
+            AssetCmd::Manifest { out } => {
+                commands::asset::manifest_cmd(root, seed, budget, &out, pretty)
+            }
+        },
+        Cmd::Bundle { action } => match action {
+            BundleCmd::Export { out } => {
+                commands::bundle::export_cmd(root, seed, budget, &out, pretty)
+            }
+            BundleCmd::Verify { bundle } => commands::bundle::verify_cmd(&bundle, pretty),
+            BundleCmd::Replay { bundle, expect } => {
+                commands::bundle::replay_cmd(&bundle, expect.as_deref(), pretty)
+            }
+        },
     }
 }

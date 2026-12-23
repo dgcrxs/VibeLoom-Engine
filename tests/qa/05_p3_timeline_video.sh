@@ -26,8 +26,8 @@ GH_P3_04=0xc8c6d5fc55683d954508bc08a6322b2453f98580d5024b79549470f2a04fffee
 
 echo "########## S-P3-01 场景（docs/51 §六 步 1~15） ##########"
 D="$BASE/s-p3-01"; mkdir -p "$D"
-eq "① init 默认 sv=3 → GH-P3-00" "3,$GH_P3_00" \
-   "$($V --world "$D" init | jget "str(d['data']['schema_version'])+','+d['data']['hash']")"
+eq "① init --schema-version 3 → GH-P3-00" "3,$GH_P3_00" \
+   "$($V --world "$D" init --schema-version 3 | jget "str(d['data']['schema_version'])+','+d['data']['hash']")"
 for a in \
   "box x=0 y=0 z=0 sx=1000 sy=1000 sz=200" \
   "actor radius=200 height=800 x=500 y=500 z=200" \
@@ -163,9 +163,9 @@ eq "--type cam 不缩写 → ERR_NODE_TYPE_UNKNOWN" "ERR_NODE_TYPE_UNKNOWN" \
 D3="$BASE/sv2"; mkdir -p "$D3"; $V --world "$D3" init --schema-version 2 >/dev/null
 eq "sv=2 加 P3 节点 → ERR_SCHEMA_VERSION_UNSUPPORTED" "ERR_SCHEMA_VERSION_UNSUPPORTED" \
    "$(code --world "$D3" node add --type camera --params x=0 --params y=0 --params z=0 --params tx=1 --params ty=0 --params tz=0 --params far=10 --params half_span=1)"
-D4="$BASE/sv4"; mkdir -p "$D4"
-eq "init --schema-version 4 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" \
-   "$(OUT=$($V --world "$D4" init --schema-version 4 2>/dev/null); EC=$?; printf '%s,%s' "$EC" "$(printf '%s' "$OUT" | jget "d['code']")")"
+D5="$BASE/sv5"; mkdir -p "$D5"
+eq "init --schema-version 5 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" \
+   "$(OUT=$($V --world "$D5" init --schema-version 5 2>/dev/null); EC=$?; printf '%s,%s' "$EC" "$(printf '%s' "$OUT" | jget "d['code']")")"
 
 echo "########## 静态门禁（docs/55 §3.3） ##########"
 if bash "$ROOT/scripts/check_p2_determinism.sh" >/dev/null 2>&1; then ok "check_p2_determinism.sh 通过"; else no "check_p2_determinism.sh 失败"; fi
