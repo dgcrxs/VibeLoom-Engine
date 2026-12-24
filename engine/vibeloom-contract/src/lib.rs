@@ -1,5 +1,5 @@
 //! vibeloom-contract：五面窄契约（命令/查询/验证/快照回放/只读观察）+ 语义查询面 + 命令预算
-//! + F5 资产账本/可复现创作包（AssetApi / BundleApi）。
+//! + F5 资产账本/可复现创作包（AssetApi / BundleApi）+ F6 只读场景图契约（SceneApi）。
 //! CLI 一命令 = 一契约调用（docs/26）。
 pub mod asset;
 pub mod budget;
@@ -7,6 +7,7 @@ pub mod command;
 pub mod frame;
 pub mod observe;
 pub mod query;
+pub mod scene;
 pub mod semantic;
 pub mod snapshot_api;
 pub mod validation;
@@ -31,6 +32,12 @@ pub use vibeloom_observe::{
     SCENE_DOMAIN_SEP, SCENE_SCHEMA_VERSION,
 };
 pub use query::{AuditReport, AuditTarget, GraphFormat, GraphView, NodeView, QueryApi, StateSlice, ValueView};
+pub use scene::SceneApi;
+pub use vibeloom_scene::{
+    derived_hash, scene_graph_hash, DescribeData, DerivedMeshItem, DerivedMeshPreimage, MeshItem,
+    SceneGraphDescription, SceneGraphPreimage, SceneMeshReport, SCENE_GRAPH_DOMAIN_SEP,
+    SCENE_GRAPH_DOMAIN_SEP_LEN,
+};
 pub use semantic::{ActorState, ReachReport, SemanticApi};
 pub use snapshot_api::{parse_node_type, ReplayCommand, ReplayReceipt, RestoreReceipt, SnapshotApi, SnapshotReceipt};
 pub use validation::{
@@ -43,8 +50,8 @@ use vibeloom_world::{
     ValidateResult, VlimoError, World,
 };
 
-/// 新世界默认 `schema_version`（docs/52 §八：1 → 2 → 3；docs/72 C-1：3 → 4）。
-pub const DEFAULT_SCHEMA_VERSION: u32 = 4;
+/// 新世界默认 `schema_version`（docs/52 §八：1 → 2 → 3；docs/72 C-1：3 → 4；docs/82 C-9：4 → 5）。
+pub const DEFAULT_SCHEMA_VERSION: u32 = 5;
 
 /// 契约对象：持有 World 主权状态 + 因果事件日志 + 快照存储 + 预算。
 pub struct Contract {
@@ -68,7 +75,7 @@ impl Contract {
         let world = if store.world_bin().exists() {
             store.load_world()?
         } else {
-            // 未初始化目录的隐式内存 World 按 schema_version = 4 构造（docs/72 C-1），不落盘
+            // 未初始化目录的隐式内存 World 按 schema_version = 5 构造（docs/82 C-9），不落盘
             let mut w = World::new(DEFAULT_SCHEMA_VERSION, seed);
             w.rng.state = LeU64::new(seed);
             w.recompute_hash();
@@ -88,12 +95,12 @@ impl Contract {
         Ok(Self { world, events, store, budget, no_persist: false })
     }
 
-    /// init：不得覆盖已存在 World（无 --force）。默认写入 `schema_version = 4`（docs/72 C-1）。
+    /// init：不得覆盖已存在 World（无 --force）。默认写入 `schema_version = 5`（docs/82 C-9）。
     pub fn init(root: impl Into<std::path::PathBuf>, seed: u64) -> Result<Self, VlimoError> {
         Self::init_with_schema_version(root, seed, DEFAULT_SCHEMA_VERSION)
     }
 
-    /// init（显式版本）：`schema_version ∈ {1,2,3,4}`，其余 → `ERR_SCHEMA_INVALID` 且不创建目录。
+    /// init（显式版本）：`schema_version ∈ {1,2,3,4,5}`，其余 → `ERR_SCHEMA_INVALID` 且不创建目录。
     pub fn init_with_schema_version(
         root: impl Into<std::path::PathBuf>,
         seed: u64,

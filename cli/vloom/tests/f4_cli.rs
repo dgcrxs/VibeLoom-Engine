@@ -272,5 +272,5 @@ fn f4_preview_errors_and_path_guard() {
     assert_eq!(code_of(&v), "PREVIEW_OK");
     // 退出码与版本
     let out = Command::new(BIN).arg("--version").output().unwrap();
-    assert!(String::from_utf8_lossy(&out.stdout).contains("0.5.0"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("0.6.0"));
 }

@@ -149,11 +149,12 @@ fn object_raw(stdout: &str, marker: &str) -> String {
     panic!("对象未闭合: {stdout}");
 }
 
+/// F5 黄金值测试固定 sv=4（C-9 后默认 sv=5，F5 场景需显式 4 以保持黄金值口径）。
 fn init(world: &Path, sv: Option<&str>) -> Value {
     fs::create_dir_all(world).unwrap();
     match sv {
         Some(s) => ok(world, &["init", "--schema-version", s], "OK"),
-        None => ok(world, &["init"], "OK"),
+        None => ok(world, &["init", "--schema-version", "4"], "OK"),
     }
 }
 
@@ -199,7 +200,7 @@ fn symlink(target: &Path, link: &Path) {
     std::os::unix::fs::symlink(target, link).unwrap();
 }
 
-/// TC-F5-C-01：init 默认 sv=4；sv=1/2/3/4 均成功；sv=5 拒且不建目录
+/// TC-F5-C-01：init 默认 sv=5；sv=1/2/3/4/5 均成功；sv=6 拒且不建目录（C-9/C-11）
 #[test]
 fn tc01_init_schema_versions() {
     let base = tmp("tc01");
@@ -208,6 +209,7 @@ fn tc01_init_schema_versions() {
         ("2", "0x19e525c1f2bcf1df50ab4a4af40180b0609e97465215af2a38b46bda77a3b984"),
         ("3", "0x316c5569c013dfe16bddf5ce78017ce0e305cdf2874441ab639eb803371c7274"),
         ("4", GH_F5_00),
+        ("5", "0x2f582faba6d6b6014526151f5f67e7abe970db055967ee9eb2f5e5a1221597ed"),
     ] {
         let w = base.join(format!("sv{sv}"));
         let v = init(&w, Some(sv));
@@ -215,13 +217,13 @@ fn tc01_init_schema_versions() {
         assert_eq!(v["data"]["hash"], gh);
     }
     let wd = base.join("default");
-    let v = init(&wd, None);
-    assert_eq!(v["data"]["schema_version"], 4);
-    assert_eq!(v["data"]["hash"], GH_F5_00);
-    let w5 = base.join("sv5");
-    fs::create_dir_all(&w5).unwrap();
-    err(&w5, &["init", "--schema-version", "5"], "ERR_SCHEMA_INVALID", 2);
-    assert!(!w5.join(".vibeloom").exists(), "越界版本不得建目录");
+    let v = ok(&wd, &["init"], "OK");
+    assert_eq!(v["data"]["schema_version"], 5);
+    assert_eq!(v["data"]["hash"], "0x2f582faba6d6b6014526151f5f67e7abe970db055967ee9eb2f5e5a1221597ed");
+    let w6 = base.join("sv6");
+    fs::create_dir_all(&w6).unwrap();
+    err(&w6, &["init", "--schema-version", "6"], "ERR_SCHEMA_INVALID", 2);
+    assert!(!w6.join(".vibeloom").exists(), "越界版本不得建目录");
 }
 
 /// TC-F5-C-02：三类样例导入 + data 11 键冻结序 + format_digest 计数
@@ -737,12 +739,12 @@ fn tc31_33_verify_and_counts() {
     let w = base.join("w");
     init(&w, None);
     for sc in ["save-step-restore", "p2-cross-domain", "p3-timeline-video",
-        "f4-readonly-preview", "f5-asset-bundle"] {
+        "f4-readonly-preview", "f5-asset-bundle", "f6-scene-geometry"] {
         let v = ok(&w, &["verify", "--scenario", sc], "REPLAY_MATCH");
         assert_eq!(v["data"]["passed"], true, "scenario={sc}");
     }
     let top = help_subcommands(&[]);
-    assert_eq!(top.len(), 20, "顶层命令组应为 20（18 旧 + asset + bundle）: {top:?}");
+    assert_eq!(top.len(), 21, "顶层命令组应为 21（18 旧 + asset + bundle + scene）: {top:?}");
     let mut leaves = 0usize;
     for name in &top {
         let sub = help_subcommands(&[name]);
@@ -752,7 +754,7 @@ fn tc31_33_verify_and_counts() {
             leaves += sub.len();
         }
     }
-    assert_eq!(leaves, 30, "叶命令应为 30（23 旧 + asset 4 + bundle 3）");
+    assert_eq!(leaves, 32, "叶命令应为 32（23 旧 + asset 4 + bundle 3 + scene 2）");
 }
 
 fn help_subcommands(args: &[&str]) -> Vec<String> {

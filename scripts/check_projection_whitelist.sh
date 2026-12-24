@@ -69,11 +69,11 @@ if [ "$SEP_LEN" != "1" ]; then
   exit 1
 fi
 
-# F5 追加：逻辑投影函数体不得出现 Asset（防投影分叉，docs/73 §11.5）
-PROJ_ASSET="$(printf '%s\n' "$BODY" | grep -nE '\bAsset\b' || true)"
-if [ -n "$PROJ_ASSET" ]; then
-  echo "GATE_FAIL: logical_state_projection 出现 Asset：" >&2
-  echo "$PROJ_ASSET" >&2
+# F5/F6 追加：逻辑投影函数体不得出现 F5/F6 节点类型名（防投影分叉，docs/73 §11.5 / docs/82 §11.4）
+PROJ_F6="$(printf '%s\n' "$BODY" | grep -nE '\b(Asset|Shape2D|Mesh|Transform|Material|UV|Extrude)\b' || true)"
+if [ -n "$PROJ_F6" ]; then
+  echo "GATE_FAIL: logical_state_projection 出现 F5/F6 节点类型名：" >&2
+  echo "$PROJ_F6" >&2
   exit 1
 fi
 # F5 追加：两个独立哈希域字面量各恰 1 处
@@ -114,4 +114,33 @@ if [ "$SPAY_FIELDS" != "10" ]; then
   exit 1
 fi
 
-echo "GATE_PASS: check_projection_whitelist (projection 6 字段 / NodeProjection 3 字段 / SceneProjection 10 字段，无派生字段泄露)"
+
+# F6 追加：SceneGraphPreimage 恰 12 字段且排除自身/布局/渲染设置；23B 独立域字面量恰 1 处（docs/82 §7.4 / §11.4）
+SG_HASH="engine/vibeloom-scene/src/hash.rs"
+if [ ! -f "$SG_HASH" ]; then
+  echo "GATE_FAIL: 缺少 $SG_HASH" >&2
+  exit 1
+fi
+SGP_BODY="$(awk '/pub struct SceneGraphPreimage/{flag=1} flag{print} flag && /^}$/{exit}' "$SG_HASH")"
+SGP_FIELDS="$(printf '%s\n' "$SGP_BODY" | grep -cE '^[[:space:]]*pub [a-z0-9_]+:' || true)"
+if [ "$SGP_FIELDS" != "12" ]; then
+  echo "GATE_FAIL: SceneGraphPreimage 必须恰 12 字段（实测 $SGP_FIELDS）" >&2
+  exit 1
+fi
+SGP_BAD="$(printf '%s\n' "$SGP_BODY" | grep -nE 'scene_graph_hash|render_settings|render_hints|layout|pan|zoom|selected' || true)"
+if [ -n "$SGP_BAD" ]; then
+  echo "GATE_FAIL: SceneGraphPreimage 出现排除字段：$SGP_BAD" >&2
+  exit 1
+fi
+SG_SEP="$(grep -c 'SCENE_GRAPH_DOMAIN_SEP: &\[u8\] = b"VIBELOOM_SCENE_GRAPH_V1"' "$SG_HASH" || true)"
+if [ "$SG_SEP" != "1" ]; then
+  echo "GATE_FAIL: SCENE_GRAPH_DOMAIN_SEP 必须为字面量 VIBELOOM_SCENE_GRAPH_V1（实测 $SG_SEP 处）" >&2
+  exit 1
+fi
+SG_LEN="$(grep -c 'SCENE_GRAPH_DOMAIN_SEP_LEN: usize = 23' "$SG_HASH" || true)"
+if [ "$SG_LEN" != "1" ]; then
+  echo "GATE_FAIL: SCENE_GRAPH_DOMAIN_SEP_LEN 必须为 23（实测 $SG_LEN 处）" >&2
+  exit 1
+fi
+
+echo "GATE_PASS: check_projection_whitelist (projection 6 字段 / NodeProjection 3 字段 / SceneProjection 10 字段 / SceneGraphPreimage 12 字段，无派生字段泄露)"

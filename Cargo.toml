@@ -9,13 +9,14 @@ members = [
   "engine/vibeloom-contract",
   "engine/vibeloom-abi",
   "engine/vibeloom-asset",
+  "engine/vibeloom-scene",
   "cli/vloom",
 ]
 resolver = "2"
 
 [workspace.package]
 edition = "2021"
-version = "0.5.0"
+version = "0.6.0"
 license = "Apache-2.0"
 
 [workspace.dependencies]
@@ -35,6 +36,7 @@ vibeloom-eval = { path = "engine/vibeloom-eval" }
 vibeloom-contract = { path = "engine/vibeloom-contract" }
 vibeloom-abi = { path = "engine/vibeloom-abi" }
 vibeloom-asset = { path = "engine/vibeloom-asset" }
+vibeloom-scene = { path = "engine/vibeloom-scene" }
 
 [profile.release]
 opt-level = 2

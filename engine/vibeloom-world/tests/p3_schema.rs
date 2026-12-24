@@ -228,7 +228,7 @@ fn t_p3_05_version_admission() {
 /// T-P3-06：加载三档校验（`sv ∉ {1,2,3}` / sv=1 含 P2 或 P3 / sv=2 含 P3）。
 #[test]
 fn t_p3_06_load_schema_tiers() {
-    assert_eq!(SCHEMA_VERSION_SUPPORTED, [1, 2, 3, 4]);
+    assert_eq!(SCHEMA_VERSION_SUPPORTED, [1, 2, 3, 4, 5]);
     assert!(check_schema_version(3, [NodeType::Const, NodeType::Box, NodeType::Camera].into_iter()).is_ok());
     assert!(check_schema_version(2, [NodeType::Box, NodeType::Goal].into_iter()).is_ok());
     assert!(check_schema_version(1, [NodeType::Const].into_iter()).is_ok());
@@ -244,7 +244,7 @@ fn t_p3_06_load_schema_tiers() {
         check_schema_version(2, [NodeType::Keyframe].into_iter()),
         Err(VlimoError::SchemaVersionUnsupported)
     );
-    for bad in [0u32, 5, 99] {
+    for bad in [0u32, 6, 99] {
         assert_eq!(
             check_schema_version(bad, [NodeType::Const].into_iter()),
             Err(VlimoError::SchemaVersionUnsupported),

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# scripts/release_smoke.sh —— VibeLoom v0.5.0 发布冒烟 / CI 硬门禁
+# scripts/release_smoke.sh —— VibeLoom v0.6.0 发布冒烟 / CI 硬门禁
 # 用法: ./scripts/release_smoke.sh [vloom二进制路径，默认 ./target/release/vloom]
 # 退出码: 0=GATE_PASS；非0=GATE_FAIL（可直接作 CI gate）
 #
 # 口径变更（docs/40 §6 → docs/52 §八，已登记）：
 #   `init` 默认 schema_version 1 → 2 → 3；GH-01/GH-04 属 v0.1(sv=1)、GH-02 属 v0.2(sv=2)，
-#   v0.5.0（docs/72 C-1/C-3）：`init` 默认 sv=4 → GH-F5-00；sv=1|2|3 复现旧黄金值，越界 5 → ERR_SCHEMA_INVALID。
+#   v0.6.0（docs/72 C-1/C-3 + docs/81 C-9/C-11）：`init` 默认 sv=5 → GH-F6-00；
+#   sv=1|2|3|4 复现旧黄金值（sv=4 → GH-F5-00），越界 6 → ERR_SCHEMA_INVALID；F6 场景几何门禁 GH-F6-00~05。
 set -euo pipefail
 
 BIN="${1:-./target/release/vloom}"
@@ -26,13 +27,19 @@ GHF501="0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a"
 GHF502="0xe84e4466ad4b2f274644aac9894b3cd99d89b35884ed4191535988182b9dc4fc"
 GHF503="0x524d186e5fa36469bebd1bb8e0b035c5f4b8747668cdac56146e74826046ea4e"
 GHF504="0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a"
+GHF600="0x2f582faba6d6b6014526151f5f67e7abe970db055967ee9eb2f5e5a1221597ed"
+GHF601="0xdc35057734396cb913ec39154d82b33686e192b91ae35f9ae721309174ce8b6c"
+GHF602="0xca1cefd7b822acdd176c14f39b199341112fbea1d73f9019b93ad44f956d354b"
+GHF603="0x1957eb306c68f6e1d7fa83be53b1036880f8c2dddaf8f14c7368a97ced2e5cfb"
+GHF604="0x0334079b8d38d838de5861706f9ccc9c86653482615dc425cc36954ced704b4f"
+GHF605="0xcf51ba5b0c5da87b183a6b0c68b51d891d35092ab9aa53465590092c284a9b96"
 W="$(mktemp -d /tmp/vloom_smoke.XXXXXX)"
 trap 'rm -rf "$W"' EXIT
 
 fail() { echo "GATE_FAIL: $*" >&2; exit 1; }
 
 [ -x "$BIN" ] || fail "binary not found or not executable: $BIN"
-"$BIN" --version | grep -q '0.5.0' || fail "version mismatch (expect 0.5.0, F5 版本升级)"
+"$BIN" --version | grep -q '0.6.0' || fail "version mismatch (expect 0.6.0, F6 版本升级)"
 
 # 1) init --schema-version 1 -> GH-01（v0.1 黄金值回归）
 W1="$W/v1"; mkdir -p "$W1"
@@ -157,15 +164,19 @@ after="$(sha256sum "$W3/.vibeloom/world.bin" | awk '{print $1}')"
 python3 scripts/gen_gh_f4.py --check tests/golden/gh_f4_at0.scene.json tests/golden/gh_f4_at0.scene.svg \
   | grep -q 'THREE_SOURCE_CHECK=PASS' || fail "GH-F4 三源比对失败"
 
-# 11) F5 冒烟：默认 init（sv=4）→ GH-F5-00；越界 5 → ERR_SCHEMA_INVALID 且不建目录；
-#     三资产导入 → step → manifest → bundle export/verify/replay + GH-F5 三端一致
+# 11) F6 冒烟：默认 init（sv=5）→ GH-F6-00；越界 6 → ERR_SCHEMA_INVALID 且不建目录
+W6="$W/v6_default"; mkdir -p "$W6"
+out="$("$BIN" init --world "$W6" --seed 0 --json)"
+echo "$out" | grep -q "$GHF600" || fail "GH-F6-00 mismatch (default sv=5): $out"
+W7="$W/v6_bad"
+out="$("$BIN" init --world "$W7" --seed 0 --schema-version 6 --json || true)"
+echo "$out" | grep -q 'ERR_SCHEMA_INVALID' || fail "init --schema-version 6 未被拒: $out"
+[ ! -e "$W7/.vibeloom" ] || fail "init --schema-version 6 不得创建 .vibeloom"
+
+# 12) F5 冒烟：显式 sv=4 → GH-F5-00；三资产导入 → step → manifest → bundle export/verify/replay + GH-F5 三端一致
 W4="$W/v4"; mkdir -p "$W4"
-out="$("$BIN" init --world "$W4" --seed 0 --json)"
-echo "$out" | grep -q "$GHF500" || fail "GH-F5-00 mismatch (default sv=4): $out"
-W5="$W/v5"
-out="$("$BIN" init --world "$W5" --seed 0 --schema-version 5 --json || true)"
-echo "$out" | grep -q 'ERR_SCHEMA_INVALID' || fail "init --schema-version 5 未被拒: $out"
-[ ! -e "$W5/.vibeloom" ] || fail "init --schema-version 5 不得创建 .vibeloom"
+out="$("$BIN" init --world "$W4" --seed 0 --schema-version 4 --json)"
+echo "$out" | grep -q "$GHF500" || fail "GH-F5-00 mismatch (sv=4): $out"
 for kind in gltf obj png; do
   out="$("$BIN" asset import --world "$W4" --file "tests/data/f5_sample.${kind}" --json)"
   echo "$out" | grep -q '"code":"ASSET_OK"' || fail "asset import ${kind} 失败: $out"
@@ -190,4 +201,37 @@ after="$(sha256sum "$W4/.vibeloom/world.bin" | awk '{print $1}')"
 python3 scripts/gen_gh_f5.py --check tests/data/f5_sample.manifest.json tests/data/f5_sample.bundle.json \
   | grep -q 'GATE_PASS' || fail "GH-F5 三端比对失败"
 
-echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 + GH-P3-00..04 + GH-F4-00..02 + GH-F5-00..04 matched, validate OK, verify all 5 scenarios passed, zero side-effect)"
+# 13) F6 快路径：init v5 → 6 类节点 → scene describe → scene mesh → GH-F6-00~05 + 三端一致
+WF6="$W/f6_geom"; mkdir -p "$WF6"
+out="$("$BIN" init --world "$WF6" --seed 0 --schema-version 5 --json)"
+echo "$out" | grep -q "$GHF600" || fail "GH-F6-00 mismatch: $out"
+"$BIN" asset import --world "$WF6" --file tests/data/f6_sample.gltf --json >/dev/null
+"$BIN" asset import --world "$WF6" --file tests/data/f6_sample.png --json >/dev/null
+"$BIN" node add --world "$WF6" --type box --params x=0 --params y=0 --params z=0 --params sx=1000 --params sy=1000 --params sz=1000 --json >/dev/null
+"$BIN" node add --world "$WF6" --type shape2d --params h=500 --params kind=0 --params w=1000 --params x=0 --params y=0 --json >/dev/null
+"$BIN" node add --world "$WF6" --type extrude --params bevel=50 --params depth=200 --json >/dev/null
+"$BIN" node add --world "$WF6" --type mesh --params av=1 --params h0=9205060773577721459 --params h1=-4215767038325158175 --params h2=-4751299288142316067 --params h3=2898699797620362005 --params kind=0 --params len=396 --params src=0 --json >/dev/null
+"$BIN" node add --world "$WF6" --type transform --params rx=0 --params ry=0 --params rz=90000 --params sx=1000 --params sy=1000 --params sz=1000 --params tx=100 --params ty=200 --params tz=0 --json >/dev/null
+"$BIN" node add --world "$WF6" --type material --params a=255 --params av=1 --params b=128 --params g=0 --params h0=6551781105158545445 --params h1=-5444096020838188502 --params h2=-6831990385758809603 --params h3=5288232882814926772 --params kind=2 --params len=67 --params metallic=500 --params r=255 --params roughness=750 --params tex=1 --json >/dev/null
+"$BIN" node add --world "$WF6" --type uv --params ot=0 --params ou=0 --params us=2000 --params ut=2000 --json >/dev/null
+"$BIN" step --world "$WF6" --ticks 1 --json >/dev/null
+"$BIN" link --world "$WF6" --from n4 --to n5 --input contour --json >/dev/null
+out="$("$BIN" step --world "$WF6" --ticks 1 --json)"
+echo "$out" | grep -q "$GHF601" || fail "GH-F6-01 mismatch: $out"
+out="$("$BIN" scene describe --world "$WF6" --out "$W/f6_scene.json" --json)"
+echo "$out" | grep -q "$GHF602" || fail "GH-F6-02 mismatch: $out"
+out="$("$BIN" scene mesh --world "$WF6" --json)"
+echo "$out" | grep -q "$GHF603" || fail "GH-F6-03 mismatch: $out"
+echo "$out" | grep -q "$GHF604" || fail "GH-F6-04 mismatch: $out"
+cmp -s "$W/f6_scene.json" tests/data/f6_sample.scene_graph.json || fail "scene describe 与黄金场景图字节不同"
+before="$(sha256sum "$WF6/.vibeloom/world.bin" | awk '{print $1}')"
+out="$("$BIN" verify --world "$WF6" --scenario f6-scene-geometry --json)"
+echo "$out" | grep -q '"passed":true' || fail "verify f6-scene-geometry passed!=true: $out"
+for g in "$GHF600" "$GHF601" "$GHF602" "$GHF603" "$GHF604" "$GHF605"; do
+  echo "$out" | grep -q "$g" || fail "verify f6-scene-geometry 缺黄金值 $g: $out"
+done
+after="$(sha256sum "$WF6/.vibeloom/world.bin" | awk '{print $1}')"
+[ "$before" = "$after" ] || fail "verify f6-scene-geometry mutated world.bin"
+python3 scripts/gen_gh_f6.py --check "$W/f6_scene.json" | grep -q 'GATE_PASS' || fail "GH-F6 三端比对失败"
+
+echo "GATE_PASS (GH-01/GH-02/GH-04 + GH-P2-01..04 + GH-P3-00..04 + GH-F4-00..02 + GH-F5-00..04 + GH-F6-00..05 matched, validate OK, verify all 6 scenarios passed, zero side-effect)"

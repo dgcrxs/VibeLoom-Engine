@@ -120,12 +120,12 @@ test('浮点 token / 原型污染 / 未知键 / 排序异常 → ERR_SCHEMA_INVA
   assert.equal(validateSceneText(JSON.stringify(unsorted)).code, CODES.ERR_SCHEMA_INVALID);
 });
 
-test('版本不匹配 → ERR_SCHEMA_VERSION_UNSUPPORTED（world 5 拒 / scene 2 拒）', () => {
+test('版本不匹配 → ERR_SCHEMA_VERSION_UNSUPPORTED（C-11：world 6 拒 / scene 2 拒）', () => {
   const sv = structuredClone(sampleScene);
   sv.schema_version = 2;
   assert.equal(validateSceneText(JSON.stringify(sv)).code, CODES.ERR_SCHEMA_VERSION_UNSUPPORTED);
   const wsv = structuredClone(sampleScene);
-  wsv.world_schema_version = 5;
+  wsv.world_schema_version = 6;
   assert.equal(validateSceneText(JSON.stringify(wsv)).code, CODES.ERR_SCHEMA_VERSION_UNSUPPORTED);
   assert.equal(
     validateSceneText(JSON.stringify(wsv)).field,
@@ -135,6 +135,18 @@ test('版本不匹配 → ERR_SCHEMA_VERSION_UNSUPPORTED（world 5 拒 / scene 2
   const wsv0 = structuredClone(sampleScene);
   wsv0.world_schema_version = 0;
   assert.equal(validateSceneText(JSON.stringify(wsv0)).code, CODES.ERR_SCHEMA_VERSION_UNSUPPORTED);
+});
+
+test('F6 C-11：world_schema_version=5 的 F4 场景描述可加载（scene schema_version 不升）', () => {
+  const v5 = structuredClone(sampleScene);
+  v5.world_schema_version = 5;
+  v5.scene_hash = computeSceneHash(v5); // 重算 F4 域 scene_hash 以保持自洽
+  const v = validateSceneText(JSON.stringify(v5));
+  assert.equal(v.ok, true, `${v.code} ${v.field}`);
+  assert.equal(v.scene.world_schema_version, 5);
+  assert.equal(v.scene.schema_version, 1, 'F4 scene schema_version 保持 1');
+  assert.equal(v.scene.scene_hash, v5.scene_hash);
+  assert.equal(Object.isFrozen(v.scene), true);
 });
 
 test('F5：world_schema_version=4 场景描述可加载，render_items 仍只含 Box（INV-F5-13）', () => {
@@ -164,18 +176,18 @@ test('F5：world_schema_version=4 场景描述可加载，render_items 仍只含
   assert.equal(wire.lineCount, 36);
 });
 
-test('F5：Web 支持集与错误文案口径（World v1~4 / scene v1）', () => {
-  assert.deepEqual([...SUPPORTED_WORLD_SCHEMA_VERSIONS], [1, 2, 3, 4]);
+test('F6 C-15：Web 支持集与错误文案口径（World v1~5 / scene v1）', () => {
+  assert.deepEqual([...SUPPORTED_WORLD_SCHEMA_VERSIONS], [1, 2, 3, 4, 5]);
   assert.deepEqual([...SUPPORTED_SCENE_SCHEMA_VERSIONS], [1]);
-  for (const v of [1, 2, 3, 4]) {
+  for (const v of [1, 2, 3, 4, 5]) {
     assert.equal(SUPPORTED_WORLD_SCHEMA_VERSIONS.includes(v), true, `world v${v} 应被接受`);
   }
-  assert.equal(SUPPORTED_WORLD_SCHEMA_VERSIONS.includes(5), false);
+  assert.equal(SUPPORTED_WORLD_SCHEMA_VERSIONS.includes(6), false);
   const zh = COPY.zh.errors.ERR_SCHEMA_VERSION_UNSUPPORTED;
   const en = COPY.en.errors.ERR_SCHEMA_VERSION_UNSUPPORTED;
-  assert.match(zh, /World v1~4/);
+  assert.match(zh, /World v1~5/);
   assert.match(zh, /场景描述 v1/);
-  assert.match(en, /World v1–4/);
+  assert.match(en, /World v1–5/);
   assert.match(en, /scene v1/);
   // 诚实措辞：只读声明仍在，且不含禁用词
   for (const t of [zh, en]) {

@@ -5,8 +5,10 @@
  * 顶层错误边界保证任何环境不白屏（docs/63 §3.7.2）。
  */
 
-import { BACKENDS, CODES, COPY, messageForCode } from './scene/constants.js';
+import { BACKENDS, CODES, COPY, SCENE_GRAPH_COPY, messageForCode } from './scene/constants.js';
 import { validateSceneText } from './scene/schema.js';
+import { detectDescriptionType, parseJsonExact, sceneGraphMessageForCode, validateSceneGraphText } from './scene/scene_graph_schema.js';
+import { renderSceneGraphWireframe } from './scene/scene_graph_wireframe.js';
 import { getSceneMeta, hasTimeline, timelineRange } from './scene/scene.js';
 import { sampleFrame, validateT } from './scene/sampler.js';
 import { isSameOriginHttpAvailable, loadFromFile, loadFromSameOriginUrl } from './loader.js';
@@ -15,6 +17,7 @@ import { createShellState } from './ui/state.js';
 import { mountShell } from './ui/components.js';
 
 const DEFAULT_SCENE_URL = './tests/fixtures/sample.scene.json';
+const F6_SAMPLE_URL = './tests/fixtures/sample.scene_graph.json';
 
 function bootstrap() {
   const root = document.getElementById('app');
@@ -29,6 +32,8 @@ function bootstrap() {
   let playTimer = null;
   let dragStart = null;
   let lastRenderedFrame = null;
+  let descriptionType = 'f4'; // f4 | f6，仅外壳私有分派态
+  let f6ElementCount = 0;
 
   // hidden 属性存在即隐藏（与值无关），显示必须 removeAttribute
   function setHidden(node, hidden) {
@@ -59,7 +64,9 @@ function bootstrap() {
     showBanner({
       level: 'error',
       code,
-      message: messageForCode(code, lang, field),
+      message: descriptionType === 'f6'
+        ? sceneGraphMessageForCode(code, lang, field)
+        : messageForCode(code, lang, field),
       dismissible: false,
     });
     updateStatusBar();
@@ -78,13 +85,20 @@ function bootstrap() {
   }
 
   function updateStatusBar() {
-    const parts = [
-      `${c.backendLabels[state.backend] || state.backend}`,
-      `t ${state.currentT.toString()}ms`,
-      c.visibleCount.replace('{n}', String(state.visible.length))
-        .replace('{m}', String(state.scene ? state.scene.render_items.length : 0)),
-      c.readonlyShort,
-    ];
+    const parts = descriptionType === 'f6'
+      ? [
+        `${c.backendLabels[state.backend] || state.backend}`,
+        c.visibleCount.replace('{n}', String(f6ElementCount))
+          .replace('{m}', String(f6ElementCount)),
+        c.readonlyShort,
+      ]
+      : [
+        `${c.backendLabels[state.backend] || state.backend}`,
+        `t ${state.currentT.toString()}ms`,
+        c.visibleCount.replace('{n}', String(state.visible.length))
+          .replace('{m}', String(state.scene ? state.scene.render_items.length : 0)),
+        c.readonlyShort,
+      ];
     if (state.lastCode) parts.push(`code: ${state.lastCode}`);
     else parts.push('code: —');
     refs.statusBar.replaceChildren();
@@ -99,6 +113,11 @@ function bootstrap() {
 
   function updateMetadata() {
     const m = state.meta;
+    const labels = descriptionType === 'f6'
+      ? { count: 'nodes / elements', extra: 'shape2d / derived' }
+      : { count: 'render_items', extra: 'camera / keyframes' };
+    refs.meta.mRenderItems.item.querySelector('.meta-label').textContent = labels.count;
+    refs.meta.mCamKf.item.querySelector('.meta-label').textContent = labels.extra;
     if (!m) {
       refs.meta.mSource.val.textContent = '—';
       refs.meta.mScene.val.textContent = '—';
@@ -112,8 +131,12 @@ function bootstrap() {
     refs.meta.mSource.val.textContent = m.sourceHash;
     refs.meta.mScene.val.textContent = m.sceneHash;
     refs.meta.mWorldSv.val.textContent = String(m.worldSchemaVersion);
-    refs.meta.mRenderItems.val.textContent = String(m.renderItemCount);
-    refs.meta.mCamKf.val.textContent = `${m.cameraCount} / ${m.keyframeCount}`;
+    refs.meta.mRenderItems.val.textContent = descriptionType === 'f6'
+      ? `${m.nodeCount} / ${f6ElementCount}`
+      : String(m.renderItemCount);
+    refs.meta.mCamKf.val.textContent = descriptionType === 'f6'
+      ? `${m.shape2dCount} / ${m.derivedMeshCount}`
+      : `${m.cameraCount} / ${m.keyframeCount}`;
     refs.meta.mBackend.val.textContent = c.backendLabels[state.backend] || state.backend;
     refs.meta.mSource.val.setAttribute('data-meta-value', m.sourceHash);
     refs.meta.mScene.val.setAttribute('data-meta-value', m.sceneHash);
@@ -125,13 +148,26 @@ function bootstrap() {
     setHidden(refs.reloadBtn, !ready);
     if (ready) {
       const short = state.scene.source_hash.slice(0, 10) + '…';
-      refs.loadSummary.textContent = `source_hash ${short} · schema v${state.scene.schema_version} · ${c.readySummary}`;
+      if (descriptionType === 'f6') {
+        const sc = SCENE_GRAPH_COPY[lang] || SCENE_GRAPH_COPY.zh;
+        refs.loadSummary.textContent = sc.loadSummary
+          .replace('{short}', short)
+          .replace('{sv}', String(state.scene.scene_graph_schema_version));
+      } else {
+        refs.loadSummary.textContent = `source_hash ${short} · schema v${state.scene.schema_version} · ${c.readySummary}`;
+      }
     } else {
       refs.loadSummary.textContent = '';
     }
   }
 
   function updateTimelineControls() {
+    if (descriptionType === 'f6') {
+      refs.timelineBar.setAttribute('data-available', 'false');
+      setHidden(refs.noTimelineNote, true);
+      setHidden(refs.viewControls, state.scene === null);
+      return;
+    }
     const available = state.scene !== null && hasTimeline(state.scene);
     const range = timelineRange(state.scene);
     refs.timelineBar.setAttribute('data-available', available ? 'true' : 'false');
@@ -188,14 +224,96 @@ function bootstrap() {
     }
   }
 
-  // ---------- 加载流程 ----------
+  // ---------- 加载流程（顶层判别键分派 F4 / F6，docs/84 §8.1） ----------
   async function handleLoadResult(loadRes) {
     if (!loadRes.ok) {
       refs.loadingIndicator.setAttribute('hidden', 'hidden');
       showCodeError(loadRes.code, loadRes.field);
       return;
     }
-    const validated = validateSceneText(loadRes.text);
+    let parsed;
+    try {
+      parsed = parseJsonExact(loadRes.text);
+    } catch (_) {
+      refs.loadingIndicator.setAttribute('hidden', 'hidden');
+      showCodeError(CODES.ERR_SCHEMA_INVALID, 'json');
+      return;
+    }
+    const kind = detectDescriptionType(parsed);
+    if (kind === 'f6') {
+      handleF6SceneGraph(loadRes.text);
+    } else if (kind === 'f4') {
+      handleF4Scene(loadRes.text);
+    } else {
+      // 两者皆无或皆有 → 拒绝加载，保持上一有效画面或安全空态，不白屏
+      refs.loadingIndicator.setAttribute('hidden', 'hidden');
+      showCodeError(CODES.ERR_SCHEMA_INVALID, 'description_type');
+    }
+  }
+
+  function handleF6SceneGraph(rawText) {
+    const validated = validateSceneGraphText(rawText);
+    if (!validated.ok) {
+      refs.loadingIndicator.setAttribute('hidden', 'hidden');
+      showCodeError(validated.code, validated.field);
+      return;
+    }
+    stopPlay();
+    descriptionType = 'f6';
+    const sg = validated.sceneGraph;
+    f6ElementCount = 0;
+    state.scene = sg;
+    state.meta = Object.freeze({
+      sourceHash: sg.source_hash,
+      sceneHash: sg.scene_graph_hash,
+      worldSchemaVersion: sg.world_schema_version,
+      nodeCount: sg.nodes.length,
+      shape2dCount: sg.shape2d.length,
+      derivedMeshCount: sg.derived_meshes.length,
+    });
+    state.staleMeta = false;
+    state.phase = 'ready';
+    state.selectedNodeId = null;
+    state.viewport = { panX: 0, panY: 0, zoom: 1 };
+    state.lastCode = null;
+    state.currentT = 0n;
+    state.visible = [];
+    state.visibleSet = new Set();
+    state.backend = BACKENDS.FALLBACK;
+    state.degraded = false;
+
+    refs.emptyState.setAttribute('hidden', 'hidden');
+    refs.loadingIndicator.removeAttribute('hidden');
+    setHidden(refs.viewControls, false);
+    updateBackendBadge();
+
+    try {
+      const svg = renderSceneGraphWireframe(sg, refs.canvasHost, {
+        selectedNodeId: state.selectedNodeId,
+      });
+      if (!svg) throw new Error('svg-dom-fallback unavailable');
+      f6ElementCount = svg.children.length;
+      applyViewportTransform();
+      showBanner({});
+      updateLoadSummary();
+      updateMetadata();
+      updateTimelineControls();
+      updateStatusBar();
+      const sc = SCENE_GRAPH_COPY[lang] || SCENE_GRAPH_COPY.zh;
+      if (sg.nodes.length === 0 && !state.banner) {
+        showBanner({ level: 'info', code: null, message: sc.emptySceneInfo, dismissible: true });
+      }
+    } catch (_) {
+      refs.loadingIndicator.setAttribute('hidden', 'hidden');
+      showCodeError(CODES.EVAL_ERROR, 'svg-dom-fallback');
+    } finally {
+      refs.loadingIndicator.setAttribute('hidden', 'hidden');
+    }
+  }
+
+  async function handleF4Scene(rawText) {
+    descriptionType = 'f4';
+    const validated = validateSceneText(rawText);
     if (!validated.ok) {
       // 失败即零副作用：保持上一有效画面或安全空态
       refs.loadingIndicator.setAttribute('hidden', 'hidden');
@@ -303,6 +421,7 @@ function bootstrap() {
   }
 
   function togglePlay() {
+    if (descriptionType === 'f6') return;
     if (!state.scene || !hasTimeline(state.scene)) return;
     if (state.playing) {
       stopPlay();
@@ -381,7 +500,21 @@ function bootstrap() {
     if (lastRenderedFrame) renderCurrentFrame({ keepBanner: true });
   });
   refs.canvasHost.addEventListener('pointerdown', (ev) => {
-    if (ev.target.closest && ev.target.closest('line')) {
+    if (descriptionType === 'f6') {
+      const picked = ev.target.closest && ev.target.closest('[data-node-id]');
+      if (picked) {
+        state.selectedNodeId = picked.getAttribute('data-node-id');
+        if (state.scene) {
+          const svg = renderSceneGraphWireframe(state.scene, refs.canvasHost, {
+            selectedNodeId: state.selectedNodeId,
+          });
+          if (svg) f6ElementCount = svg.children.length;
+        }
+        applyViewportTransform();
+        updateStatusBar();
+        return;
+      }
+    } else if (ev.target.closest && ev.target.closest('line')) {
       const g = ev.target.closest('g[data-node-id]');
       if (g) {
         state.selectedNodeId = g.getAttribute('data-node-id');
@@ -461,16 +594,23 @@ function bootstrap() {
       lastCode: state.lastCode,
       currentT: state.currentT.toString(),
       visibleCount: state.visible.length,
-      renderItemCount: state.scene ? state.scene.render_items.length : 0,
+      renderItemCount: descriptionType === 'f4' && state.scene ? state.scene.render_items.length : 0,
       sourceHash: state.scene ? state.scene.source_hash : null,
-      sceneHash: state.scene ? state.scene.scene_hash : null,
+      sceneHash: descriptionType === 'f6' && state.scene
+        ? state.scene.scene_graph_hash
+        : (state.scene ? state.scene.scene_hash : null),
+      descriptionType,
+      sceneGraphHash: descriptionType === 'f6' && state.scene ? state.scene.scene_graph_hash : null,
+      nodeCount: descriptionType === 'f6' && state.scene ? state.scene.nodes.length : 0,
+      derivedMeshCount: descriptionType === 'f6' && state.scene ? state.scene.derived_meshes.length : 0,
+      elementCount: descriptionType === 'f6' ? f6ElementCount : 0,
       viewport: Object.freeze({ ...state.viewport }),
     }),
   });
 
-  // ---------- 首屏自动加载自带示例（同源只读 GET） ----------
+  // ---------- 首屏自动加载自带示例（同源只读 GET；?scene=f6 加载 F6 样例，不新增控件） ----------
   const sceneParam = params.get('scene');
-  const initialUrl = sceneParam || DEFAULT_SCENE_URL;
+  const initialUrl = sceneParam === 'f6' ? F6_SAMPLE_URL : (sceneParam || DEFAULT_SCENE_URL);
   updateBackendBadge();
   updateMetadata();
   updateLoadSummary();

@@ -25,13 +25,15 @@ tree(){ (cd "$1" && find . -type f | sort | while read -r f; do printf '%s %s\n'
 
 echo "########## S-F5-01 版本准入与旧黄金值零漂移 ##########"
 D="$BASE/gh"; mkdir -p "$D"
-eq "默认 init sv=4 → GH-F5-00" "$GH00" "$($V --world "$D" init | jget "d['data']['hash']")"
-eq "init 默认 schema_version=4" "4" "$($V --world "$D" hash | jget "d['data']['schema_version']")"
-D5="$BASE/sv5"; mkdir -p "$D5"
-run --world "$D5" init --schema-version 5
-eq "init --schema-version 5 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" \
+eq "init --schema-version 4 → GH-F5-00" "$GH00" "$($V --world "$D" init --schema-version 4 | jget "d['data']['hash']")"
+eq "init schema_version=4" "4" "$($V --world "$D" hash | jget "d['data']['schema_version']")"
+D6="$BASE/sv6"; mkdir -p "$D6"
+run --world "$D6" init --schema-version 6
+eq "init --schema-version 6 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" \
    "$EC,$(printf '%s' "$OUT" | jget "d['code']")"
-if [ -d "$D5/.vibeloom" ]; then no "越界版本不应建目录"; else ok "越界版本未建目录"; fi
+if [ -d "$D6/.vibeloom" ]; then no "越界版本不应建目录"; else ok "越界版本未建目录"; fi
+DDEF="$BASE/default"; mkdir -p "$DDEF"
+eq "默认 init sv=5 → GH-F6-00" "0x2f582faba6d6b6014526151f5f67e7abe970db055967ee9eb2f5e5a1221597ed" "$($V --world "$DDEF" init | jget "d['data']['hash']")"
 for sv in 1 2 3; do
   DS="$BASE/sv$sv"; mkdir -p "$DS"
   $V --world "$DS" init --schema-version "$sv" >/dev/null
@@ -47,7 +49,7 @@ eq "v3 空世界 hash 零漂移 GH-P3-00" "0x316c5569c013dfe16bddf5ce78017ce0e30
 
 echo "########## S-F5-02 三资产导入 / 去重 / 账本 / 原字节导出 ##########"
 W="$BASE/w"; mkdir -p "$W"
-$V --world "$W" init >/dev/null
+$V --world "$W" init --schema-version 4 >/dev/null
 for kind in gltf obj png; do
   R=$($V --world "$W" asset import --file "$DATA/f5_sample.$kind")
   eq "asset import $kind → ASSET_OK" "ASSET_OK" "$(printf '%s' "$R" | jget "d['code']")"

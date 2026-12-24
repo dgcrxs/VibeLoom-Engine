@@ -54,6 +54,15 @@ const GH_F5_02: &str = "0xe84e4466ad4b2f274644aac9894b3cd99d89b35884ed4191535988
 const GH_F5_03: &str = "0x524d186e5fa36469bebd1bb8e0b035c5f4b8747668cdac56146e74826046ea4e";
 const GH_F5_04: &str = "0xbde8f18a0ea676cef9142b8fade5e7e4e0a1c722bc1f984aee42201c6111007a";
 
+/// F6 黄金值（`GH-F6-00~05`）：由独立 Python 参考脚本 `scripts/gen_gh_f6.py` 自算，
+/// 并与 Rust 契约/CLI 实测逐字符一致后回填（禁预填、禁改公式凑值）。
+const GH_F6_00: &str = "0x2f582faba6d6b6014526151f5f67e7abe970db055967ee9eb2f5e5a1221597ed";
+const GH_F6_01: &str = "0xdc35057734396cb913ec39154d82b33686e192b91ae35f9ae721309174ce8b6c";
+const GH_F6_02: &str = "0xca1cefd7b822acdd176c14f39b199341112fbea1d73f9019b93ad44f956d354b";
+const GH_F6_03: &str = "0x1957eb306c68f6e1d7fa83be53b1036880f8c2dddaf8f14c7368a97ced2e5cfb";
+const GH_F6_04: &str = "0x0334079b8d38d838de5861706f9ccc9c86653482615dc425cc36954ced704b4f";
+const GH_F6_05: &str = "0xcf51ba5b0c5da87b183a6b0c68b51d891d35092ab9aa53465590092c284a9b96";
+
 pub fn run(root: &Path, seed: Option<i64>, budget: Option<u32>, scenario: &str, script: Option<&Path>, pretty: bool) -> ! {
     match scenario {
         "save-step-restore" => run_save_step_restore(root, seed, budget, pretty),
@@ -62,6 +71,7 @@ pub fn run(root: &Path, seed: Option<i64>, budget: Option<u32>, scenario: &str, 
         "p3-timeline-video" => run_p3_timeline_video(pretty),
         "f4-readonly-preview" => run_f4_readonly_preview(pretty),
         "f5-asset-bundle" => run_f5_asset_bundle(pretty),
+        "f6-scene-geometry" => run_f6_scene_geometry(pretty),
         _ => fail_error(VlimoError::SchemaInvalid, pretty),
     }
 }
@@ -984,7 +994,7 @@ fn f4_readonly_preview(tmp: &Path) -> Result<Value, P3Fail> {
             other => return Err(f4_fail_hash(expected.code(), &format!("{other:?}"))),
         }
     }
-    let bad_sv = vibeloom_world::World::new(5, 0);
+    let bad_sv = vibeloom_world::World::new(6, 0); // C-11：负向边界 5 → 6
     if vibeloom_contract::observe_project_scene(&bad_sv, None, None) != Err(VlimoError::SchemaVersionUnsupported) {
         return Err(P3Fail::Validate);
     }
@@ -1293,7 +1303,7 @@ fn f5_asset_bundle(
     // ⑩ --out 落 .vibeloom/
     f5_expect_err(crate::commands::frame::guard_out_path(tmp, &tmp.join(".vibeloom/x.json")), VlimoError::ParamType)?;
     // ⑯ init --schema-version 5 → ERR_SCHEMA_INVALID 且不建目录
-    f5_expect_err(Contract::init_with_schema_version(v5, 0, 5), VlimoError::SchemaInvalid)?;
+    f5_expect_err(Contract::init_with_schema_version(v5, 0, 6), VlimoError::SchemaInvalid)?; // C-11
     if v5.join(".vibeloom").exists() {
         return Err(P3Fail::Validate);
     }
@@ -1376,5 +1386,323 @@ fn f5_asset_bundle(
         "manifest_hash": m1.manifest.manifest_hash,
         "rebuilt_hash": r1.rebuilt_hash,
         "baseline": baseline_desc,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// F6 场景图与几何（docs/82 §11.3 / docs/84 §7.5）：自包含临时世界（不读写 --world），
+// 覆盖 6 节点提交→link→scene describe/mesh→派生哈希→零写断言→负例矩阵；结束清理临时目录。
+// ---------------------------------------------------------------------------
+fn run_f6_scene_geometry(pretty: bool) -> ! {
+    let tmp = std::env::temp_dir().join(format!("vloom_verify_f6_{}_scene_geometry", std::process::id()));
+    let samples = std::env::temp_dir().join(format!("vloom_verify_f6_{}_samples", std::process::id()));
+    for p in [&tmp, &samples] {
+        let _ = std::fs::remove_dir_all(p);
+    }
+    let outcome = f6_scene_geometry(&tmp, &samples);
+    for p in [&tmp, &samples] {
+        let _ = std::fs::remove_dir_all(p);
+    }
+    match outcome {
+        Ok(data) => succeed("REPLAY_MATCH", data, pretty),
+        Err(P3Fail::Hash { expected, actual }) => fail_data(
+            "HASH_MISMATCH",
+            "f6-scene-geometry hash diverged",
+            json!({ "scenario": "f6-scene-geometry", "passed": false, "expected": expected, "actual": actual }),
+            6,
+            pretty,
+        ),
+        Err(P3Fail::Validate) => fail_data(
+            "VALIDATE_FAIL",
+            "f6-scene-geometry assertion failed",
+            json!({ "scenario": "f6-scene-geometry", "passed": false }),
+            4,
+            pretty,
+        ),
+        Err(P3Fail::Err(e)) => fail_error(e, pretty),
+    }
+}
+
+fn err_eq<T>(r: Result<T, VlimoError>, expected: VlimoError) -> bool {
+    matches!(r, Err(e) if e == expected)
+}
+
+fn f6_scene_geometry(tmp: &Path, samples: &Path) -> Result<Value, P3Fail> {
+    use crate::commands::frame::{guard_out_path, write_export_file};
+    use sha2::{Digest, Sha256};
+    use vibeloom_contract::{AssetApi, AssetImportRequest, SceneApi};
+    use vibeloom_scene::{
+        canonical_json_line, hash_mismatch_locator, project_scene_graph, MAX_SCENE_GRAPH_JSON_BYTES,
+        SCENE_GRAPH_DOMAIN_SEP_LEN,
+    };
+    use vibeloom_asset::AssetStore;
+
+    // ① 空 v5 世界 → GH-F6-00
+    let mut c = Contract::init_with_schema_version(tmp, 0, 5)?;
+    if c.world.hash().to_hex() != GH_F6_00 {
+        return Err(f4_fail_hash(GH_F6_00, &c.world.hash().to_hex()));
+    }
+
+    // ② 自包含样例资产字节（内联，不读写 --world）
+    std::fs::create_dir_all(samples)?;
+    let gltf_path = samples.join("f6_sample.gltf");
+    let png_path = samples.join("f6_sample.png");
+    std::fs::write(&gltf_path, SAMPLE_GLTF.as_bytes())?;
+    std::fs::write(&png_path, f5_sample_png())?;
+    let gltf_sha = Sha256::digest(SAMPLE_GLTF.as_bytes());
+    let png_sha = Sha256::digest(f5_sample_png());
+    let h_of = |d: &[u8; 32]| -> [i64; 4] {
+        let mut h = [0i64; 4];
+        for i in 0..4 {
+            h[i] = i64::from_be_bytes(d[8 * i..8 * i + 8].try_into().unwrap());
+        }
+        h
+    };
+    let gh = h_of(&gltf_sha.into());
+    let ph = h_of(&png_sha.into());
+
+    // ③ 2 资产导入 + 7 节点提交（均 PENDING）
+    for p in [&gltf_path, &png_path] {
+        let r = c.asset_import(&AssetImportRequest { file: p.clone(), kind_hint: None })?;
+        if r.deduped || r.status != "PENDING" {
+            return Err(P3Fail::Validate);
+        }
+    }
+    let adds: Vec<CommandPayload> = vec![
+        CommandPayload::NodeAdd { kind: NodeType::Box, params: params_of(&[("x", 0), ("y", 0), ("z", 0), ("sx", 1000), ("sy", 1000), ("sz", 1000)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Shape2D, params: params_of(&[("h", 500), ("kind", 0), ("w", 1000), ("x", 0), ("y", 0)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Extrude, params: params_of(&[("bevel", 50), ("depth", 200)]) },
+        CommandPayload::NodeAdd { kind: NodeType::Mesh, params: params_of(&[
+            ("av", 1), ("h0", gh[0]), ("h1", gh[1]), ("h2", gh[2]), ("h3", gh[3]),
+            ("kind", 0), ("len", 396), ("src", 0),
+        ]) },
+        CommandPayload::NodeAdd { kind: NodeType::Transform, params: params_of(&[
+            ("rx", 0), ("ry", 0), ("rz", 90000), ("sx", 1000), ("sy", 1000), ("sz", 1000),
+            ("tx", 100), ("ty", 200), ("tz", 0),
+        ]) },
+        CommandPayload::NodeAdd { kind: NodeType::Material, params: params_of(&[
+            ("a", 255), ("av", 1), ("b", 128), ("g", 0),
+            ("h0", ph[0]), ("h1", ph[1]), ("h2", ph[2]), ("h3", ph[3]),
+            ("kind", 2), ("len", 67), ("metallic", 500), ("r", 255), ("roughness", 750), ("tex", 1),
+        ]) },
+        CommandPayload::NodeAdd { kind: NodeType::UV, params: params_of(&[("ot", 0), ("ou", 0), ("us", 2000), ("ut", 2000)]) },
+    ];
+    for p in adds {
+        submit_payload(&mut c, p)?;
+    }
+    // 内核要求 Link 两端已应用：先 step 1 应用 9 节点，再提交 Link，再 step 1 应用边（tick=2）
+    let _ = step_one(&mut c)?;
+    submit_payload(&mut c, CommandPayload::Link {
+        from_node: NodeId::new("n4"), from_port: CanonStr::new("out"),
+        to_node: NodeId::new("n5"), to_port: CanonStr::new("contour"),
+    })?;
+    let h01 = step_one(&mut c)?;
+    if h01.to_hex() != GH_F6_01 {
+        return Err(f4_fail_hash(GH_F6_01, &h01.to_hex()));
+    }
+
+    // ④ 只读投影与 scene_graph_hash
+    let sg = c.project_scene_graph()?;
+    if sg.scene_graph_hash != GH_F6_02 || sg.source_hash != GH_F6_01 {
+        return Err(f4_fail_hash(GH_F6_02, &sg.scene_graph_hash));
+    }
+    if sg.nodes.len() != 6 || sg.derived_meshes.len() != 3 {
+        return Err(P3Fail::Validate);
+    }
+    for k in ["shape2d", "mesh", "transform", "material", "uv", "extrude"] {
+        if !sg.nodes.iter().any(|n| n.kind == k) {
+            return Err(P3Fail::Validate);
+        }
+    }
+    let j1 = c.scene_graph_json()?;
+    let j2 = c.scene_graph_json()?;
+    if j1 != j2 || j1 != canonical_json_line(&sg)? || !j1.ends_with('\n') || j1.matches('\n').count() != 1 {
+        return Err(P3Fail::Validate);
+    }
+    if j1.contains("render_settings") || j1.contains(".0,") || j1.contains("NaN") || j1.contains("Infinity") {
+        return Err(P3Fail::Validate);
+    }
+    if SCENE_GRAPH_DOMAIN_SEP_LEN != 23 || MAX_SCENE_GRAPH_JSON_BYTES != 8_388_608 {
+        return Err(P3Fail::Validate);
+    }
+    // 预映像不含 render_hints（FZ-83-04）
+    let pre = vibeloom_scene::SceneGraphPreimage::from_description(&sg);
+    if serde_json::to_string(&pre).map_err(|_| P3Fail::Validate)?.contains("render_hints") {
+        return Err(P3Fail::Validate);
+    }
+
+    // ⑤ 零写基线 + scene_meshes + 派生哈希 + --out 原子写
+    let baseline = capture_baseline(tmp, &c);
+    let meshes = c.scene_meshes(None)?;
+    if meshes.mesh_count != 3 || meshes.scene_graph_hash != GH_F6_02 {
+        return Err(P3Fail::Validate);
+    }
+    let box_hash = meshes.meshes.iter().find(|m| m.node_id == "n3").map(|m| m.derived_hash.as_str()).unwrap_or("");
+    let ext_hash = meshes.meshes.iter().find(|m| m.node_id == "n5").map(|m| m.derived_hash.as_str()).unwrap_or("");
+    if box_hash != GH_F6_03 {
+        return Err(f4_fail_hash(GH_F6_03, box_hash));
+    }
+    if ext_hash != GH_F6_04 {
+        return Err(f4_fail_hash(GH_F6_04, ext_hash));
+    }
+    let only_box = c.scene_meshes(Some(&NodeId::new("n3")))?;
+    let only_ext = c.scene_meshes(Some(&NodeId::new("n5")))?;
+    if only_box.mesh_count != 1 || only_box.meshes[0].derived_hash != GH_F6_03
+        || only_ext.mesh_count != 1 || only_ext.meshes[0].derived_hash != GH_F6_04
+    {
+        return Err(P3Fail::Validate);
+    }
+    let out_path = samples.join("describe.scene.json");
+    guard_out_path(tmp, &out_path)?;
+    write_export_file(&out_path, &j1)?;
+    let out_bytes = std::fs::read(&out_path)?;
+    let h05 = "0x".to_string() + &Sha256::digest(&out_bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if h05 != GH_F6_05 {
+        return Err(f4_fail_hash(GH_F6_05, &h05));
+    }
+    // ⑥ 只读断言：前后 7 项基线逐项不变
+    if capture_baseline(tmp, &c) != baseline {
+        return Err(P3Fail::Validate);
+    }
+
+    // ⑦ 负例矩阵（全部零副作用，逐项归码）
+    let bad6 = samples.join("bad6");
+    if Contract::init_with_schema_version(&bad6, 0, 6).is_ok() || bad6.join(".vibeloom").exists() {
+        return Err(P3Fail::Validate);
+    }
+    let sv4 = samples.join("sv4");
+    let mut c4 = Contract::init_with_schema_version(&sv4, 0, 4)?;
+    let b4 = c4.world.hash();
+    if submit_payload(&mut c4, CommandPayload::NodeAdd {
+        kind: NodeType::Shape2D,
+        params: params_of(&[("h", 500), ("kind", 0), ("w", 1000), ("x", 0), ("y", 0)]),
+    }) != Err(VlimoError::SchemaVersionUnsupported) || c4.world.hash() != b4 {
+        return Err(P3Fail::Validate);
+    }
+    // 6 类节点缺键/多键/越界/点键不连续
+    for bad in [
+        (NodeType::Shape2D, params_of(&[("kind", 4)])),
+        (NodeType::Shape2D, params_of(&[("kind", 0), ("h", 1), ("w", 1), ("x", 0), ("y", 0), ("extra", 0)])),
+        (NodeType::Shape2D, params_of(&[("kind", 2), ("n", 3), ("p0000x", 0), ("p0000y", 0), ("p0002x", 0), ("p0002y", 0)])),
+        (NodeType::Mesh, params_of(&[("src", 2)])),
+        (NodeType::Transform, params_of(&[("rx", 0), ("ry", 0), ("rz", 0), ("sx", 0), ("sy", 1), ("sz", 1), ("tx", 0), ("ty", 0), ("tz", 0)])),
+        (NodeType::Material, params_of(&[("r", 255), ("g", 0), ("b", 0), ("a", 255), ("metallic", 0), ("roughness", 0), ("tex", 2)])),
+        (NodeType::UV, params_of(&[("us", 0), ("ut", 1), ("ou", 0), ("ot", 0)])),
+        (NodeType::Extrude, params_of(&[("bevel", 0)])),
+    ] {
+        if NodeType::validate_params(bad.0, &bad.1) != Err(VlimoError::ParamType) {
+            return Err(P3Fail::Validate);
+        }
+    }
+    if NodeType::validate_params(NodeType::Shape2D, &params_of(&[("kind", 2), ("n", 4097)])) != Err(VlimoError::BudgetExceeded) {
+        return Err(P3Fail::Validate);
+    }
+    // Extrude.contour 缺失 / bevel>=depth / 悬空 / 成环 / blob 缺失 / 篡改 / mesh --node 负例
+    let neg = samples.join("neg");
+    let mut cn = Contract::init_with_schema_version(&neg, 0, 5)?;
+    let no_contour = vec![
+        CommandPayload::NodeAdd { kind: NodeType::Extrude, params: params_of(&[("bevel", 50), ("depth", 200)]) },
+    ];
+    for p in no_contour {
+        submit_payload(&mut cn, p)?;
+    }
+    let _ = step_one(&mut cn)?;
+    if !err_eq(cn.project_scene_graph(), VlimoError::ParamType) {
+        return Err(P3Fail::Validate);
+    }
+    // Transform 自环 → ERR_CYCLE_DETECTED
+    let cyc = samples.join("cyc");
+    let mut cc = Contract::init_with_schema_version(&cyc, 0, 5)?;
+    let trs = params_of(&[("rx", 0), ("ry", 0), ("rz", 0), ("sx", 1000), ("sy", 1000), ("sz", 1000), ("tx", 0), ("ty", 0), ("tz", 0)]);
+    submit_payload(&mut cc, CommandPayload::NodeAdd { kind: NodeType::Transform, params: trs.clone() })?;
+    submit_payload(&mut cc, CommandPayload::NodeAdd { kind: NodeType::Transform, params: trs })?;
+    let _ = step_one(&mut cc)?;
+    submit_payload(&mut cc, CommandPayload::Link {
+        from_node: NodeId::new("n1"), from_port: CanonStr::new("out"),
+        to_node: NodeId::new("n2"), to_port: CanonStr::new("input"),
+    })?;
+    if submit_payload(&mut cc, CommandPayload::Link {
+        from_node: NodeId::new("n2"), from_port: CanonStr::new("out"),
+        to_node: NodeId::new("n1"), to_port: CanonStr::new("input"),
+    }) != Err(VlimoError::CycleDetected) {
+        return Err(P3Fail::Validate);
+    }
+    // bevel >= depth → EVAL_ERROR
+    let deg = samples.join("deg");
+    let mut cd = Contract::init_with_schema_version(&deg, 0, 5)?;
+    submit_payload(&mut cd, CommandPayload::NodeAdd {
+        kind: NodeType::Shape2D, params: params_of(&[("h", 500), ("kind", 0), ("w", 1000), ("x", 0), ("y", 0)]),
+    })?;
+    submit_payload(&mut cd, CommandPayload::NodeAdd {
+        kind: NodeType::Extrude, params: params_of(&[("bevel", 200), ("depth", 200)]),
+    })?;
+    let _ = step_one(&mut cd)?;
+    submit_payload(&mut cd, CommandPayload::Link {
+        from_node: NodeId::new("n1"), from_port: CanonStr::new("out"),
+        to_node: NodeId::new("n2"), to_port: CanonStr::new("contour"),
+    })?;
+    let _ = step_one(&mut cd)?;
+    if !err_eq(cd.project_scene_graph(), VlimoError::EvalError) {
+        return Err(P3Fail::Validate);
+    }
+    // mesh --node 负例
+    if !err_eq(c.scene_meshes(Some(&NodeId::new("n999"))), VlimoError::NodeNotFound)
+        || !err_eq(c.scene_meshes(Some(&NodeId::new("n4"))), VlimoError::ParamType)
+    {
+        return Err(P3Fail::Validate);
+    }
+    // --out 路径守卫
+    if guard_out_path(tmp, &tmp.join(".vibeloom").join("x.json")) != Err(VlimoError::ParamType)
+        || guard_out_path(tmp, Path::new("")) != Err(VlimoError::ParamType)
+    {
+        return Err(P3Fail::Validate);
+    }
+    // 写失败注入（父目录不存在）→ PERSIST_FAIL 且无 .tmp 残留
+    let bad_out = samples.join("missing_dir").join("out.json");
+    if write_export_file(&bad_out, "{}") != Err(VlimoError::PersistFail) {
+        return Err(P3Fail::Validate);
+    }
+    for e in std::fs::read_dir(samples.join("missing_dir")).ok().into_iter().flatten() {
+        if e.ok().map(|d| d.path().to_string_lossy().contains(".tmp-")).unwrap_or(false) {
+            return Err(P3Fail::Validate);
+        }
+    }
+    // blob 缺失 → RESTORE_FAIL；blob 篡改 → HASH_MISMATCH（带 data.failed locator）
+    let blob_dir = samples.join("blobneg");
+    let mut cb = Contract::init_with_schema_version(&blob_dir, 0, 5)?;
+    cb.asset_import(&AssetImportRequest { file: gltf_path.clone(), kind_hint: None })?;
+    let _ = step_one(&mut cb)?;
+    submit_payload(&mut cb, CommandPayload::NodeAdd { kind: NodeType::Mesh, params: params_of(&[
+        ("av", 1), ("h0", gh[0]), ("h1", gh[1]), ("h2", gh[2]), ("h3", gh[3]),
+        ("kind", 0), ("len", 396), ("src", 0),
+    ]) })?;
+    let _ = step_one(&mut cb)?;
+    let store = AssetStore::from_store(&cb.store);
+    let blob = store.blob_path(&gltf_sha.into());
+    let original = std::fs::read(&blob)?;
+    std::fs::remove_file(&blob)?;
+    if !err_eq(project_scene_graph(&cb.world, &store), VlimoError::RestoreFail) {
+        return Err(P3Fail::Validate);
+    }
+    std::fs::write(&blob, b"tampered")?;
+    if !err_eq(project_scene_graph(&cb.world, &store), VlimoError::HashMismatch)
+        || hash_mismatch_locator(&cb.world, &store).is_empty()
+    {
+        return Err(P3Fail::Validate);
+    }
+    std::fs::write(&blob, &original)?;
+
+    Ok(json!({
+        "scenario": "f6-scene-geometry",
+        "passed": true,
+        "expected": GH_F6_02,
+        "actual": sg.scene_graph_hash,
+        "gh_f6_00": GH_F6_00,
+        "gh_f6_01": GH_F6_01,
+        "gh_f6_02": GH_F6_02,
+        "gh_f6_03": GH_F6_03,
+        "gh_f6_04": GH_F6_04,
+        "gh_f6_05": GH_F6_05,
+        "baseline": baseline_desc(&baseline),
     }))
 }

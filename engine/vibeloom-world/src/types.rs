@@ -147,11 +147,19 @@ code_enum!(NodeType {
     // P3 只追加 disc 9..11（docs/51 §二 / docs/52 §5.1）
     Camera = 9, Keyframe = 10, Compositor = 11,
     // F5 只追加 disc 12（docs/72 FR-F5-02 / docs/74 §3.1）
-    Asset = 12
+    Asset = 12,
+    // F6 只追加 disc 13..18（docs/81 FR-F6-02 / docs/82 §5.1 / docs/83 §3.1）
+    Shape2D = 13, Mesh = 14, Transform = 15, Material = 16, UV = 17, Extrude = 18
 });
 
 /// F5 单资产字节上限（8 MiB，护栏阈值唯一源；docs/73 §9.2 / docs/74 §9.1）。
 pub const ASSET_MAX_BYTES: i64 = 8_388_608;
+
+/// F6 全局冻结常量（唯一源 docs/82 §5.2 / docs/83 §3.7；`vibeloom-scene::limits` 转出）。
+pub const SCENE_COORD_LIMIT: i64 = 1_000_000_000;
+pub const SCENE_MAX_MILLI_DEGREE: i64 = 360_000;
+pub const SCENE_MAX_MILLI_SCALE: i64 = 1_000_000;
+pub const MAX_POLYLINE_POINTS: i64 = 4096;
 code_enum!(EvalMode { Edit = 0, Sim = 1, Render = 2 });
 code_enum!(CommandKind { NodeAdd = 0, NodeRemove = 1, SetParam = 2, Link = 3, Unlink = 4, Step = 5 });
 code_enum!(CommandStatus { Pending = 0, Applied = 1, Rejected = 2, BudgetQueued = 3 });
@@ -184,6 +192,13 @@ impl NodeType {
             Self::Keyframe => "keyframe",
             Self::Compositor => "compositor",
             Self::Asset => "asset",
+            // F6：6 类描述符节点（docs/82 §5.1）
+            Self::Shape2D => "shape2d",
+            Self::Mesh => "mesh",
+            Self::Transform => "transform",
+            Self::Material => "material",
+            Self::UV => "uv",
+            Self::Extrude => "extrude",
         }
     }
 
@@ -204,6 +219,12 @@ impl NodeType {
             Self::Keyframe,
             Self::Compositor,
             Self::Asset,
+            Self::Shape2D,
+            Self::Mesh,
+            Self::Transform,
+            Self::Material,
+            Self::UV,
+            Self::Extrude,
         ] {
             if k.code_name() == low {
                 return Ok(k);
@@ -227,11 +248,21 @@ impl NodeType {
         matches!(self, Self::Asset)
     }
 
-    /// 准入的 `min_schema_version` 单调阶（docs/52 A-52-02 / docs/73 A-F5-17）：
-    /// 0..4→1、5..8→2、9..11→3、12→4。
+    /// F6 追加的 6 类几何/材质描述符节点（disc 13..18，docs/81 FR-F6-02）。
+    pub fn is_f6(self) -> bool {
+        matches!(
+            self,
+            Self::Shape2D | Self::Mesh | Self::Transform | Self::Material | Self::UV | Self::Extrude
+        )
+    }
+
+    /// 准入的 `min_schema_version` 单调阶（docs/52 A-52-02 / docs/73 A-F5-17 / docs/82 §5.1）：
+    /// 0..4→1、5..8→2、9..11→3、12→4、13..18→5。
     /// 准入判定为 `world.schema_version < kind.min_schema_version()`（单一判定源）。
     pub fn min_schema_version(self) -> u32 {
-        if self.is_f5() {
+        if self.is_f6() {
+            5
+        } else if self.is_f5() {
             4
         } else if self.is_p3() {
             3
@@ -257,6 +288,13 @@ impl NodeType {
             Self::Compositor => &["w", "h", "frames", "t0", "dt"],
             // F5：声明序 == UTF-8 字节序 == BTreeMap 迭代序（docs/73 A-F5-15）
             Self::Asset => &["av", "h0", "h1", "h2", "h3", "kind", "len"],
+            // F6：基础键并集（UTF-8 字节序；精确闭合由 validate_f6_params 按判别键分派；docs/82 §5.11）
+            Self::Shape2D => &["cx","cy","h","kind","n","r","w","x","x0","x1","y","y0","y1"],
+            Self::Mesh => &["av","h0","h1","h2","h3","kind","len","src","sx","sy","sz"],
+            Self::Transform => &["rx","ry","rz","sx","sy","sz","tx","ty","tz"],
+            Self::Material => &["a","av","b","g","h0","h1","h2","h3","kind","len","metallic","r","roughness","tex"],
+            Self::UV => &["ot","ou","us","ut"],
+            Self::Extrude => &["bevel","depth"],
         }
     }
 
@@ -266,6 +304,10 @@ impl NodeType {
         kind: NodeType,
         params: &BTreeMap<ParamName, LeI64>,
     ) -> Result<(), VlimoError> {
+        // F6：6 类节点按判别键分派精确键集合（A-F6-16）；旧 13 类分支逐行不变。
+        if kind.is_f6() {
+            return Self::validate_f6_params(kind, params);
+        }
         let names = kind.param_names();
         if params.len() != names.len()
             || !names.iter().all(|k| params.contains_key(&CanonStr::new(k)))
@@ -278,9 +320,98 @@ impl NodeType {
         Ok(())
     }
 
+    /// F6 判别键分派精确键集合闭合（docs/82 §5.3~§5.8 / docs/83 §4.1~§4.6）。
+    /// 缺键/多键/点键索引不连续/判别值越界 → `ERR_PARAM_TYPE`；
+    /// `polyline.n > MAX_POLYLINE_POINTS` → `BUDGET_EXCEEDED`。
+    fn validate_f6_params(
+        kind: NodeType,
+        params: &BTreeMap<ParamName, LeI64>,
+    ) -> Result<(), VlimoError> {
+        let get = |k: &str| -> Result<i64, VlimoError> {
+            params
+                .get(&CanonStr::new(k))
+                .map(|v| v.value())
+                .ok_or(VlimoError::ParamType)
+        };
+        let exact = |keys: &[&str]| -> Result<(), VlimoError> {
+            if params.len() != keys.len()
+                || !keys.iter().all(|k| params.contains_key(&CanonStr::new(k)))
+            {
+                return Err(VlimoError::ParamType);
+            }
+            Ok(())
+        };
+        match kind {
+            NodeType::Shape2D => {
+                match get("kind")? {
+                    0 => exact(&["h", "kind", "w", "x", "y"])?,
+                    1 => exact(&["cx", "cy", "kind", "r"])?,
+                    2 => {
+                        let n = get("n")?;
+                        if n < 2 {
+                            return Err(VlimoError::ParamType);
+                        }
+                        if n > MAX_POLYLINE_POINTS {
+                            return Err(VlimoError::BudgetExceeded);
+                        }
+                        // 结构化闭合：{"kind","n"} ∪ {p<i:04>x, p<i:04>y | i=0..n-1}
+                        let expected = 2 + 2 * (n as usize);
+                        if params.len() != expected
+                            || !params.contains_key(&CanonStr::new("kind"))
+                            || !params.contains_key(&CanonStr::new("n"))
+                        {
+                            return Err(VlimoError::ParamType);
+                        }
+                        for i in 0..n as usize {
+                            if !params.contains_key(&CanonStr::new(&format!("p{i:04}x")))
+                                || !params.contains_key(&CanonStr::new(&format!("p{i:04}y")))
+                            {
+                                return Err(VlimoError::ParamType);
+                            }
+                        }
+                    }
+                    3 => exact(&["kind", "x0", "x1", "y0", "y1"])?,
+                    _ => return Err(VlimoError::ParamType),
+                }
+            }
+            NodeType::Mesh => match get("src")? {
+                0 => exact(&["av", "h0", "h1", "h2", "h3", "kind", "len", "src"])?,
+                1 => exact(&["src", "sx", "sy", "sz"])?,
+                _ => return Err(VlimoError::ParamType),
+            },
+            NodeType::Transform => exact(&["rx", "ry", "rz", "sx", "sy", "sz", "tx", "ty", "tz"])?,
+            NodeType::Material => match get("tex")? {
+                0 => exact(&["a", "b", "g", "metallic", "r", "roughness", "tex"])?,
+                1 => exact(&[
+                    "a", "av", "b", "g", "h0", "h1", "h2", "h3", "kind", "len", "metallic", "r",
+                    "roughness", "tex",
+                ])?,
+                _ => return Err(VlimoError::ParamType),
+            },
+            NodeType::UV => exact(&["ot", "ou", "us", "ut"])?,
+            NodeType::Extrude => exact(&["bevel", "depth"])?,
+            _ => return Err(VlimoError::ParamType),
+        }
+        for (k, v) in params {
+            Self::validate_param_value(kind, k.as_str(), *v)?;
+        }
+        Ok(())
+    }
+
+    /// Shape2D polyline 结构化点键谓词 `^p[0-9]{4}[xy]$`（docs/82 §5.3 / FZ-83-05）。
+    pub fn is_shape2d_point_key(key: &str) -> bool {
+        let b = key.as_bytes();
+        b.len() == 6
+            && b[0] == b'p'
+            && b[1..5].iter().all(|c| c.is_ascii_digit())
+            && (b[5] == b'x' || b[5] == b'y')
+    }
+
     /// 单键校验：键必须属于该类型参数集合，且值满足约束（全部约束均为单键独立判定）。
     pub fn validate_param_value(kind: NodeType, key: &str, value: LeI64) -> Result<(), VlimoError> {
-        if !kind.param_names().contains(&key) {
+        if !kind.param_names().contains(&key)
+            && !(kind == NodeType::Shape2D && Self::is_shape2d_point_key(key))
+        {
             return Err(VlimoError::ParamType);
         }
         let v = value.value();
@@ -363,6 +494,148 @@ impl NodeType {
                     return Err(VlimoError::ParamType);
                 }
             }
+            // F6 Shape2D：判别键 kind + 图元单键约束（docs/82 §5.3 / docs/83 §4.1）
+            (NodeType::Shape2D, "kind") => {
+                if !(0..=3).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Shape2D, "x")
+            | (NodeType::Shape2D, "y")
+            | (NodeType::Shape2D, "cx")
+            | (NodeType::Shape2D, "cy")
+            | (NodeType::Shape2D, "x0")
+            | (NodeType::Shape2D, "x1")
+            | (NodeType::Shape2D, "y0")
+            | (NodeType::Shape2D, "y1") => {
+                if !(-SCENE_COORD_LIMIT..=SCENE_COORD_LIMIT).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Shape2D, "w")
+            | (NodeType::Shape2D, "h")
+            | (NodeType::Shape2D, "r") => {
+                if !(1..=SCENE_COORD_LIMIT).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Shape2D, "n") => {
+                if v < 2 {
+                    return Err(VlimoError::ParamType);
+                }
+                if v > MAX_POLYLINE_POINTS {
+                    return Err(VlimoError::BudgetExceeded);
+                }
+            }
+            (NodeType::Shape2D, key) if Self::is_shape2d_point_key(key) => {
+                if !(-SCENE_COORD_LIMIT..=SCENE_COORD_LIMIT).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // F6 Mesh：src=0 AssetRef / src=1 box（docs/82 §5.4 / docs/83 §4.2）
+            (NodeType::Mesh, "src") => {
+                if !(0..=1).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Mesh, "av") => {
+                if v != 1 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Mesh, "kind") => {
+                if !(0..=1).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Mesh, "len") => {
+                if !(1..=ASSET_MAX_BYTES).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Mesh, "sx") | (NodeType::Mesh, "sy") | (NodeType::Mesh, "sz") => {
+                if !(1..=SCENE_COORD_LIMIT).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // F6 Transform：定点 TRS（docs/82 §5.5 / docs/83 §4.3）
+            (NodeType::Transform, "rx")
+            | (NodeType::Transform, "ry")
+            | (NodeType::Transform, "rz") => {
+                if !(-SCENE_MAX_MILLI_DEGREE..=SCENE_MAX_MILLI_DEGREE).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Transform, "sx")
+            | (NodeType::Transform, "sy")
+            | (NodeType::Transform, "sz") => {
+                if !(1..=SCENE_MAX_MILLI_SCALE).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Transform, "tx")
+            | (NodeType::Transform, "ty")
+            | (NodeType::Transform, "tz") => {
+                if !(-SCENE_COORD_LIMIT..=SCENE_COORD_LIMIT).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // F6 Material：PBR 整数/定点 + PNG AssetRef（docs/82 §5.6 / docs/83 §4.4）
+            (NodeType::Material, "tex") => {
+                if !(0..=1).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Material, "r")
+            | (NodeType::Material, "g")
+            | (NodeType::Material, "b")
+            | (NodeType::Material, "a") => {
+                if !(0..=255).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Material, "metallic") | (NodeType::Material, "roughness") => {
+                if !(0..=1000).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Material, "av") => {
+                if v != 1 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Material, "kind") => {
+                if v != 2 {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Material, "len") => {
+                if !(1..=ASSET_MAX_BYTES).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // F6 UV：定点变换（docs/82 §5.7 / docs/83 §4.5）
+            (NodeType::UV, "us") | (NodeType::UV, "ut") => {
+                if !(1..=SCENE_MAX_MILLI_SCALE).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::UV, "ou") | (NodeType::UV, "ot") => {
+                if !(-SCENE_MAX_MILLI_SCALE..=SCENE_MAX_MILLI_SCALE).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            // F6 Extrude：depth / bevel（docs/82 §5.8 / docs/83 §4.6）
+            (NodeType::Extrude, "depth") => {
+                if !(1..=SCENE_COORD_LIMIT).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
+            (NodeType::Extrude, "bevel") => {
+                if !(0..=SCENE_COORD_LIMIT).contains(&v) {
+                    return Err(VlimoError::ParamType);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -380,6 +653,10 @@ impl NodeType {
             Self::Keyframe | Self::Compositor => &["camera"],
             // F5：Asset 为描述符节点，无输入端口（docs/72 FR-F5-02）
             Self::Asset => &[],
+            // F6：仅 Transform 与 Extrude 有输入端口（docs/82 §5.1）
+            Self::Shape2D | Self::Mesh | Self::Material | Self::UV => &[],
+            Self::Transform => &["input"],
+            Self::Extrude => &["contour"],
         }
     }
 }
@@ -712,6 +989,43 @@ mod tests {
         assert_eq!(CommandKind::Step as u32, 5);
         assert_eq!(ValidateResult::Pass as u32, 0);
         assert_eq!(ValidateResult::Fail as u32, 1);
+        // F6 判别式只追加 13..18（docs/82 §5.1 / docs/83 §3.1）
+        assert_eq!(NodeType::Shape2D as u32, 13);
+        assert_eq!(NodeType::Mesh as u32, 14);
+        assert_eq!(NodeType::Transform as u32, 15);
+        assert_eq!(NodeType::Material as u32, 16);
+        assert_eq!(NodeType::UV as u32, 17);
+        assert_eq!(NodeType::Extrude as u32, 18);
+        for (k, name, ports) in [
+            (NodeType::Shape2D, "shape2d", &[] as &[&str]),
+            (NodeType::Mesh, "mesh", &[]),
+            (NodeType::Transform, "transform", &["input"]),
+            (NodeType::Material, "material", &[]),
+            (NodeType::UV, "uv", &[]),
+            (NodeType::Extrude, "extrude", &["contour"]),
+        ] {
+            assert_eq!(k.code_name(), name);
+            assert_eq!(NodeType::from_code_name(name).unwrap(), k);
+            assert!(k.is_f6());
+            assert_eq!(k.min_schema_version(), 5);
+            assert_eq!(k.input_ports(), ports);
+        }
+        assert_eq!(NodeType::from_code_name("SHAPE2D").unwrap(), NodeType::Shape2D);
+        assert_eq!(NodeType::from_code_name("EXTRUDE").unwrap(), NodeType::Extrude);
+        // param_names() 基础键并集 UTF-8 字节序
+        for (k, expected) in [
+            (NodeType::Shape2D, ["cx","cy","h","kind","n","r","w","x","x0","x1","y","y0","y1"].as_slice()),
+            (NodeType::Mesh, ["av","h0","h1","h2","h3","kind","len","src","sx","sy","sz"].as_slice()),
+            (NodeType::Transform, ["rx","ry","rz","sx","sy","sz","tx","ty","tz"].as_slice()),
+            (NodeType::Material, ["a","av","b","g","h0","h1","h2","h3","kind","len","metallic","r","roughness","tex"].as_slice()),
+            (NodeType::UV, ["ot","ou","us","ut"].as_slice()),
+            (NodeType::Extrude, ["bevel","depth"].as_slice()),
+        ] {
+            assert_eq!(k.param_names(), expected);
+            let mut sorted = expected.to_vec();
+            sorted.sort_unstable();
+            assert_eq!(sorted, expected, "{k:?} param_names 必须为 UTF-8 字节序");
+        }
     }
     #[test]
     fn logical_hash_hex_roundtrip() {

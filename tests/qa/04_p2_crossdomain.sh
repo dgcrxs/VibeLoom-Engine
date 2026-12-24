@@ -80,9 +80,9 @@ OUT=$($V --world "$D" node add --type box --params x=0 --params y=0 --params z=0
 eq "sv=1 加 box → ERR_SCHEMA_VERSION_UNSUPPORTED (exit 2)" "2,ERR_SCHEMA_VERSION_UNSUPPORTED" "$EC,$(printf '%s' "$OUT" | jget "d['code']")"
 eq "拒绝后 sv=1 世界 hash 不变" "0xefa0a4dcb4efa7160a16b95752972d41be77b0eae07deb0e8d5e7861d03393d1" "$($V --world "$D" hash | jget "d['data']['hash']")"
 D="$BASE/svbad"; mkdir -p "$D"
-# F5 口径（docs/72 §8.2 C-2/C-3）：支持集 [1,2,3,4]，越界取值改为 5
-OUT=$($V --world "$D" init --schema-version 5 2>/dev/null); EC=$?
-eq "init --schema-version 5 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" "$EC,$(printf '%s' "$OUT" | jget "d['code']")"
+# F6 口径（docs/81 C-10/C-11）：支持集 [1,2,3,4,5]，越界取值改为 6
+OUT=$($V --world "$D" init --schema-version 6 2>/dev/null); EC=$?
+eq "init --schema-version 6 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" "$EC,$(printf '%s' "$OUT" | jget "d['code']")"
 if [ -d "$BASE/svbad/.vibeloom" ]; then echo "  [FAIL] 越界版本不应建目录"; FAIL=$((FAIL+1)); else echo "  [PASS] 越界版本未建目录"; PASS=$((PASS+1)); fi
 
 echo "########## 只读命令零副作用（FV-P2-05） ##########"

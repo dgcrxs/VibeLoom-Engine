@@ -78,6 +78,30 @@ OUT="$(grep -rnE 'f32|f64|sqrt|powf' engine/vibeloom-asset/src || true)"
 WORLD_ASSET_DEPS="$(grep -nE 'vibeloom-asset' engine/vibeloom-world/Cargo.toml || true)"
 [ -z "$WORLD_ASSET_DEPS" ] || hit "vibeloom-world 反向依赖 asset（防环）：$WORLD_ASSET_DEPS"
 
+# F6：vibeloom-scene 专项确定性门禁（docs/82 §7.6 / §9.2 / §11.4）
+SCENE_SRC="engine/vibeloom-scene/src"
+# ① 禁浮点，唯一豁免 float_view.rs；断言其存在且唯一
+FV="$(find "$SCENE_SRC" -name 'float_view.rs' | wc -l)"
+if [ "$FV" != "1" ]; then
+  hit "vibeloom-scene 必须恰有 1 个 float_view.rs（实测 $FV）"
+fi
+OUT="$(grep -rnE --exclude=float_view.rs 'f32|f64|sqrt|powf|to_radians|sin\(|cos\(' "$SCENE_SRC" || true)"
+[ -z "$OUT" ] || hit "vibeloom-scene（除 float_view.rs）出现浮点：$OUT"
+# ② 反向依赖：hash/canonical/derive/scene_graph 不得引用 float_view
+OUT="$(grep -nE 'float_view' "$SCENE_SRC/hash.rs" "$SCENE_SRC/canonical.rs" "$SCENE_SRC/derive.rs" "$SCENE_SRC/scene_graph.rs" || true)"
+[ -z "$OUT" ] || hit "哈希/规范化/派生/场景图模块不得引用 float_view：$OUT"
+# ③ 禁全局/可变共享状态/非确定容器
+OUT="$(grep -rnE '\bstatic\b|thread_local|lazy_static|OnceLock|Mutex|RwLock|HashMap|HashSet' "$SCENE_SRC" \
+  | grep -vE ":[0-9]+:[[:space:]]*//|&'static" || true)"
+[ -z "$OUT" ] || hit "vibeloom-scene 出现全局状态/非确定容器：$OUT"
+# ④ 依赖白名单：仅 world + asset + serde/serde_json/sha2
+SCENE_DEPS="$(grep -vE '^[[:space:]]*(#|\[|name|version|edition|license|$)' engine/vibeloom-scene/Cargo.toml || true)"
+OUT="$(printf '%s\n' "$SCENE_DEPS" | grep -vE '^(vibeloom-world|vibeloom-asset|serde|serde_json|sha2)(\.workspace)?[[:space:]]*=' || true)"
+[ -z "$OUT" ] || hit "vibeloom-scene 依赖越界：$OUT"
+# ⑤ world / asset 不得反向依赖 scene（防环）
+OUT="$(grep -nE 'vibeloom-scene' engine/vibeloom-world/Cargo.toml engine/vibeloom-asset/Cargo.toml || true)"
+[ -z "$OUT" ] || hit "world/asset 反向依赖 scene：$OUT"
+
 # 5/6) 只读面与投影白名单
 bash scripts/check_no_mut_world.sh || FAIL=1
 bash scripts/check_projection_whitelist.sh || FAIL=1

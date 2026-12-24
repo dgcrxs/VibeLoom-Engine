@@ -66,15 +66,21 @@ fn link_rule(c: &mut Contract, from: &str, to: &str, input: &str) -> Result<(), 
     })
 }
 
-/// T-P2-24 / T-P3-27（口径变更 docs/52 §八 + docs/72 C-1/C-3）：`init` 默认 sv=4（GH-F5-00）；
-/// `init_with_schema_version(3|2|1)` 复现 GH-P3-00/GH-02/GH-01；越界（0/5）→ ERR_SCHEMA_INVALID。
+/// T-P2-24 / T-P3-27（口径变更 docs/52 §八 + docs/72 C-1/C-3 + docs/81 C-9/C-11）：
+/// `init` 默认 sv=5；`init_with_schema_version(4)` 复现 GH-F5-00，(3|2|1) 复现 GH-P3-00/GH-02/GH-01；
+/// 越界（0/6）→ ERR_SCHEMA_INVALID。
 #[test]
 fn t_p2_24_init_schema_version_defaults() {
     let r1 = tmp("sv_default");
     let c = Contract::init(&r1, 0).unwrap();
-    assert_eq!(c.world.schema_version.value(), 4, "v0.5.0：init 默认 sv=4");
-    assert_eq!(c.world.hash().to_hex(), GH_F5_00);
+    assert_eq!(c.world.schema_version.value(), 5, "v0.6.0：init 默认 sv=5");
     let _ = std::fs::remove_dir_all(&r1);
+
+    let r1b = tmp("sv_four");
+    let c = Contract::init_with_schema_version(&r1b, 0, 4).unwrap();
+    assert_eq!(c.world.schema_version.value(), 4);
+    assert_eq!(c.world.hash().to_hex(), GH_F5_00);
+    let _ = std::fs::remove_dir_all(&r1b);
 
     let r2 = tmp("sv_two");
     let c = Contract::init_with_schema_version(&r2, 0, 2).unwrap();
@@ -89,8 +95,8 @@ fn t_p2_24_init_schema_version_defaults() {
     let _ = std::fs::remove_dir_all(&r2b);
 
     let r3 = tmp("sv_bad");
-    let e3 = match Contract::init_with_schema_version(&r3, 0, 5) {
-        Ok(_) => panic!("sv=5 必须被拒"),
+    let e3 = match Contract::init_with_schema_version(&r3, 0, 6) {
+        Ok(_) => panic!("sv=6 必须被拒"),
         Err(e) => e,
     };
     assert_eq!(e3, VlimoError::SchemaInvalid);

@@ -11,12 +11,17 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseJsonExact } from '../src/scene/scene_graph_schema.js';
 
 const WEB_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SAMPLE = JSON.parse(readFileSync(path.join(WEB_ROOT, 'tests/fixtures/sample.scene.json'), 'utf8'));
+const SAMPLE_F6 = parseJsonExact(readFileSync(path.join(WEB_ROOT, 'tests/fixtures/sample.scene_graph.json'), 'utf8'));
 const PORT = 4179;
 const CDP_PORT = 9233;
 const BASE = `http://127.0.0.1:${PORT}`;
+const F6_PORT = 4180;
+const F6_CDP_PORT = 9234;
+const F6_BASE = `http://127.0.0.1:${F6_PORT}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -32,7 +37,7 @@ async function waitFor(fn, timeoutMs = 8000) {
   throw new Error('waitFor timeout');
 }
 
-async function cdpConnect(wsUrl) {
+async function cdpConnect(wsUrl, onEvent = null) {
   const ws = new WebSocket(wsUrl);
   let seq = 0;
   const pending = new Map();
@@ -47,6 +52,8 @@ async function cdpConnect(wsUrl) {
       pending.delete(msg.id);
       if (msg.error) rej(new Error(msg.error.message));
       else res(msg.result);
+    } else if (!msg.id && onEvent) {
+      onEvent(msg);
     }
   });
   return {
@@ -176,6 +183,106 @@ test('Chromium headless 无 GPU：首帧 / 降级 / 只读 / 异常拦截', asyn
   });
   assert.match(invalid.txt, /ERR_SCHEMA_INVALID/);
   assert.equal(invalid.svg, false, '非法场景描述不渲染，保持安全空态');
+
+  cdp.close();
+});
+
+test('Chromium headless F6：场景图 SVG DOM 首帧 / 只读 / 防 XSS / F4 路径零漂移', async (t) => {
+  const userData = mkdtempSync(path.join(tmpdir(), 'vloom-f6-'));
+  const serve = spawn(process.execPath, [path.join(WEB_ROOT, 'serve.mjs'), '--port', String(F6_PORT), '--host', '127.0.0.1'], {
+    cwd: WEB_ROOT, stdio: 'ignore',
+  });
+  const chrome = spawn('chromium', [
+    '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    `--remote-debugging-port=${F6_CDP_PORT}`, `--user-data-dir=${userData}`, 'about:blank',
+  ], { stdio: 'ignore' });
+
+  t.after(() => {
+    try { chrome.kill('SIGKILL'); } catch (_) {}
+    try { serve.kill('SIGKILL'); } catch (_) {}
+    try { rmSync(userData, { recursive: true, force: true }); } catch (_) {}
+  });
+
+  await waitFor(async () => (await fetch(F6_BASE + '/')).ok);
+  const version = await waitFor(async () => {
+    const r = await fetch(`http://127.0.0.1:${F6_CDP_PORT}/json/list`);
+    const list = await r.json();
+    const page = list.find((x) => x.type === 'page');
+    return page ? page.webSocketDebuggerUrl : null;
+  });
+  const jsErrors = [];
+  const cdp = await cdpConnect(version, (msg) => {
+    if (msg.method === 'Runtime.exceptionThrown') jsErrors.push(msg.params.exceptionDetails.text);
+  });
+  await cdp.send('Page.enable');
+  await cdp.send('Runtime.enable');
+  await cdp.send('Page.navigate', { url: F6_BASE + '/?scene=f6' });
+
+  const snap = await waitFor(async () => {
+    const s = await evalJs(cdp, 'window.__f4 && window.__f4.getSnapshot()');
+    return s && s.phase === 'ready' && s.descriptionType === 'f6' ? s : null;
+  });
+  assert.equal(snap.backend, 'fallback');
+  assert.equal(snap.sourceHash, SAMPLE_F6.source_hash);
+  assert.equal(snap.sceneGraphHash, SAMPLE_F6.scene_graph_hash);
+  assert.equal(snap.nodeCount, SAMPLE_F6.nodes.length);
+  assert.equal(snap.derivedMeshCount, SAMPLE_F6.derived_meshes.length);
+  assert.equal(snap.elementCount, 24);
+  assert.equal(SAMPLE_F6.nodes[2].params.h0, 9205060773577721459n, '夹具 i64 精度');
+
+  // 真实 CLI 黄金场景图（含 i64 h0..h3）hash 一致即证明整条链路零精度丢失
+  assert.equal(snap.sceneGraphHash, '0xca1cefd7b822acdd176c14f39b199341112fbea1d73f9019b93ad44f956d354b');
+
+  const dom = await evalJs(cdp, `(() => {
+    const svg = document.querySelector('svg[data-scene-graph-hash]');
+    return {
+      svgExists: !!svg,
+      viewBox: svg && svg.getAttribute('viewBox'),
+      fixedScale: svg && svg.getAttribute('data-fixed-scale'),
+      primitiveCount: svg ? svg.children.length : 0,
+      readonlyBadge: !!document.querySelector('[data-role="readonly-badge"]'),
+      editButtons: Array.from(document.querySelectorAll('button')).filter(b =>
+        /保存|提交|添加|删除|修改|撤销|重做|编辑|AI/.test(b.textContent)).length,
+      metaScene: document.querySelector('[data-copy-field="scene_hash"]')?.parentElement?.querySelector('.meta-value')?.textContent,
+      hasScriptNode: !!document.querySelector('svg script'),
+      bodyText: document.body.innerText.length,
+    };
+  })()`);
+  assert.equal(dom.svgExists, true, 'F6 SVG DOM 回退首帧必须呈现，不白屏');
+  assert.equal(dom.fixedScale, '1000');
+  assert.equal(dom.primitiveCount, 24);
+  assert.equal(dom.readonlyBadge, true);
+  assert.equal(dom.editButtons, 0, 'DOM 无写类控件');
+  assert.equal(dom.metaScene, SAMPLE_F6.scene_graph_hash);
+  assert.equal(dom.hasScriptNode, false);
+  assert.equal(dom.bodyText > 0, true, '页面非空，不白屏');
+  assert.match(dom.viewBox, /^-?\d+ -?\d+ \d+ \d+$/);
+
+  // F6 非法描述（浮点 token）拦截，保持安全空态/上一有效画面，不白屏、无 JS 异常
+  await cdp.send('Page.navigate', { url: F6_BASE + '/?scene=/tests/fixtures/f6-invalid.scene_graph.json' });
+  const invalid = await waitFor(async () => {
+    const s = await evalJs(cdp, `(() => ({
+      code: window.__f4?.getSnapshot()?.lastCode,
+      txt: document.querySelector('[data-role="banner"]')?.textContent || '',
+      svg: !!document.querySelector('svg[data-scene-graph-hash]'),
+    }))()`);
+    return s && s.code === 'ERR_SCHEMA_INVALID' ? s : null;
+  });
+  assert.match(invalid.txt, /ERR_SCHEMA_INVALID/);
+  assert.equal(invalid.svg, false);
+
+  // F4 fixture 路径不受影响（同会话切回 F4 场景描述）
+  await cdp.send('Page.navigate', { url: F6_BASE + '/?scene=/tests/fixtures/sample.scene.json' });
+  const f4 = await waitFor(async () => {
+    const s = await evalJs(cdp, 'window.__f4 && window.__f4.getSnapshot()');
+    return s && s.phase === 'ready' && s.descriptionType === 'f4' ? s : null;
+  });
+  assert.equal(f4.sourceHash, SAMPLE.source_hash);
+  assert.equal(f4.sceneHash, SAMPLE.scene_hash);
+  assert.equal(f4.renderItemCount, SAMPLE.render_items.length);
+  const f4Lines = await evalJs(cdp, `document.querySelectorAll('svg[data-backend="fallback"] line').length`);
+  assert.equal(f4Lines, 36); // 3 Box × 12 棱，F4 零漂移
+  assert.deepEqual(jsErrors, [], 'Chromium 无未捕获 JS 错误');
 
   cdp.close();
 });

@@ -67,6 +67,26 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
         vibeloom_world::NodeType::Asset => {
             Ok(Some(asset_kind_param(&node.params)? as i128))
         }
+        // F6：6 类描述符节点求值分支（docs/82 §5.10 / C-16），均只读本节点单键，
+        // 不跨节点、不进默认算术输入缓存分支，value_cache 不进逻辑哈希。
+        vibeloom_world::NodeType::Shape2D => {
+            Ok(Some(descriptor_param(&node.params, "kind")? as i128))
+        }
+        vibeloom_world::NodeType::Mesh => {
+            Ok(Some(descriptor_param(&node.params, "src")? as i128))
+        }
+        vibeloom_world::NodeType::Transform => {
+            Ok(Some(descriptor_param(&node.params, "tx")? as i128))
+        }
+        vibeloom_world::NodeType::Material => {
+            Ok(Some(descriptor_param(&node.params, "tex")? as i128))
+        }
+        vibeloom_world::NodeType::UV => {
+            Ok(Some(descriptor_param(&node.params, "us")? as i128))
+        }
+        vibeloom_world::NodeType::Extrude => {
+            Ok(Some(descriptor_param(&node.params, "depth")? as i128))
+        }
         kind => {
             let mut vals: BTreeMap<&str, i128> = BTreeMap::new();
             for port in kind.input_ports() {
@@ -110,6 +130,14 @@ pub fn compute_node(world: &World, id: &NodeId) -> Result<Option<i128>, VlimoErr
 fn asset_kind_param(params: &BTreeMap<CanonStr, LeI64>) -> Result<i64, VlimoError> {
     params
         .get(&CanonStr::new("kind"))
+        .map(|v| v.value())
+        .ok_or(VlimoError::ParamType)
+}
+
+/// F6 描述符求值公共入口：读取指定单键，缺键 → `ERR_PARAM_TYPE`。
+fn descriptor_param(params: &BTreeMap<CanonStr, LeI64>, key: &str) -> Result<i64, VlimoError> {
+    params
+        .get(&CanonStr::new(key))
         .map(|v| v.value())
         .ok_or(VlimoError::ParamType)
 }

@@ -11,6 +11,7 @@ vibeloom-eval.workspace = true
 vibeloom-video.workspace = true
 vibeloom-observe.workspace = true
 vibeloom-asset.workspace = true
+vibeloom-scene.workspace = true
 serde.workspace = true
 postcard.workspace = true
 serde_json.workspace = true

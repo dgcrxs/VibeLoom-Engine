@@ -178,7 +178,7 @@ impl World {
     }
 
     /// 从快照 payload 构造临时 World（失败不触碰原 World）。
-    /// 版本准入（docs/73 A-F5-17 单源）：`schema_version ∉ {1,2,3,4}` 或任一节点
+    /// 版本准入（docs/73 A-F5-17 单源）：`schema_version ∉ {1,2,3,4,5}` 或任一节点
     /// `min_schema_version() > schema_version` → `ERR_SCHEMA_VERSION_UNSUPPORTED`（先于任何状态构造/哈希比对）。
     pub fn from_payload(payload: &SnapshotPayload) -> Result<Self, crate::error::VlimoError> {
         check_schema_version(
@@ -240,14 +240,20 @@ impl World {
     pub fn has_p3_nodes(&self) -> bool {
         self.nodes.values().any(|n| n.kind.is_p3())
     }
+
+    /// 单一判定源（docs/82 §4.2）：世界是否含**已应用** F6 节点（disc 13..18）。
+    /// 与 `has_p2_nodes` 同源口径：只看 `world.nodes`，`pending_commands` 未应用不计。
+    pub fn has_f6_nodes(&self) -> bool {
+        self.nodes.values().any(|n| n.kind.is_f6())
+    }
 }
 
-/// 支持的 `schema_version` 集合 = {1, 2, 3, 4}（docs/52 §八 / docs/72 C-2，唯一权威）。
-pub const SCHEMA_VERSION_SUPPORTED: [u32; 4] = [1, 2, 3, 4];
+/// 支持的 `schema_version` 集合 = {1, 2, 3, 4, 5}（docs/81 C-10 / docs/82 §4.2，唯一权威）。
+pub const SCHEMA_VERSION_SUPPORTED: [u32; 5] = [1, 2, 3, 4, 5];
 
 /// 校验 schema 版本准入（加载 / 快照 / 跨版本）单一判定源（docs/73 A-F5-17）：
-/// ① `sv ∉ {1,2,3,4}` → 拒；② 任一节点 `kind.min_schema_version() > sv` → 拒。
-/// 对 v1~3 与旧 12 类节点判定结果逐例等价；一律 `ERR_SCHEMA_VERSION_UNSUPPORTED`。
+/// ① `sv ∉ {1,2,3,4,5}` → 拒；② 任一节点 `kind.min_schema_version() > sv` → 拒。
+/// 对 v1~4 与旧 13 类节点判定结果逐例等价；一律 `ERR_SCHEMA_VERSION_UNSUPPORTED`。
 pub fn check_schema_version(
     schema_version: u32,
     mut nodes: impl Iterator<Item = NodeType>,

@@ -5,6 +5,7 @@ pub mod graph;
 pub mod init;
 pub mod node;
 pub mod preview;
+pub mod scene;
 pub mod snapshot;
 pub mod verify;
 

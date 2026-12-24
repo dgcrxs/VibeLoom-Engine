@@ -60,15 +60,15 @@ fn add_p2_world(w: &Path) {
     assert_eq!(c, 0, "step 1: {v}");
 }
 
-/// T-P2-24 / T-P3-27（docs/52 §八 + docs/72 C-1/C-3）：`init` 默认 sv=4（GH-F5-00）；
-/// `--schema-version 3|2|1` 复现 GH-P3-00/GH-02/GH-01；`5` → ERR_SCHEMA_INVALID(exit 2)。
+/// T-P2-24 / T-P3-27（docs/52 §八 + docs/72 C-1/C-3 + docs/81 C-9/C-11）：`init` 默认 sv=5（GH-F6-00）；
+/// `--schema-version 3|2|1` 复现 GH-P3-00/GH-02/GH-01；`6` → ERR_SCHEMA_INVALID(exit 2)。
 #[test]
 fn cli_init_schema_version() {
     let w = tmp("init_default");
     let (c, v) = run(&w, &["init"]);
     assert_eq!(c, 0);
-    assert_eq!(v["data"]["schema_version"], 4);
-    assert_eq!(v["data"]["hash"], GH_F5_00);
+    assert_eq!(v["data"]["schema_version"], 5);
+    assert_eq!(v["data"]["hash"], "0x2f582faba6d6b6014526151f5f67e7abe970db055967ee9eb2f5e5a1221597ed");
     let _ = std::fs::remove_dir_all(&w);
 
     let w2 = tmp("init_sv2");
@@ -85,8 +85,8 @@ fn cli_init_schema_version() {
     assert_eq!(v["data"]["hash"], GH_01);
     let _ = std::fs::remove_dir_all(&w1);
 
-    let w3 = tmp("init_sv3_bad");
-    let (c, v) = run(&w3, &["init", "--schema-version", "5"]);
+    let w3 = tmp("init_sv6_bad");
+    let (c, v) = run(&w3, &["init", "--schema-version", "6"]);
     assert_eq!(c, 2, "越界版本退出码 2: {v}");
     assert_eq!(code_of(&v), "ERR_SCHEMA_INVALID");
     assert!(!w3.join(".vibeloom").exists(), "越界版本不得创建 .vibeloom");

@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser, Debug)]
-#[command(name = "vloom", version = "0.5.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
+#[command(name = "vloom", version = "0.6.0", about = "VibeLoom / 织界 deterministic headless kernel CLI")]
 struct Cli {
     /// World 工作区目录（缺省当前目录）
     #[arg(long, global = true, default_value = ".")]
@@ -29,9 +29,9 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    /// 初始化空 World（默认 schema_version=4；`--schema-version 1|2|3` 复现旧黄金值）
+    /// 初始化空 World（默认 schema_version=5；`--schema-version 1|2|3|4` 复现旧黄金值）
     Init {
-        #[arg(long = "schema-version", default_value_t = 4)]
+        #[arg(long = "schema-version", default_value_t = 5)]
         schema_version: u32,
     },
     /// 节点管理
@@ -153,6 +153,25 @@ enum Cmd {
     Bundle {
         #[command(subcommand)]
         action: BundleCmd,
+    },
+    /// 只读场景图投影（F6）：describe / mesh
+    Scene {
+        #[command(subcommand)]
+        action: SceneCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum SceneCmd {
+    /// 只读导出确定性场景图描述 JSON
+    Describe {
+        #[arg(long)]
+        out: Option<String>,
+    },
+    /// 只读导出节点网格描述符摘要（零写盘）
+    Mesh {
+        #[arg(long)]
+        node: Option<String>,
     },
 }
 
@@ -337,6 +356,14 @@ fn main() {
             BundleCmd::Verify { bundle } => commands::bundle::verify_cmd(&bundle, pretty),
             BundleCmd::Replay { bundle, expect } => {
                 commands::bundle::replay_cmd(&bundle, expect.as_deref(), pretty)
+            }
+        },
+        Cmd::Scene { action } => match action {
+            SceneCmd::Describe { out } => {
+                commands::scene::describe_cmd(root, seed, budget, out.as_deref(), pretty)
+            }
+            SceneCmd::Mesh { node } => {
+                commands::scene::mesh_cmd(root, seed, budget, node.as_deref(), pretty)
             }
         },
     }

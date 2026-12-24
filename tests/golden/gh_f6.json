@@ -1,0 +1,38 @@
+{
+  "gh_f6": {
+    "00": "0x2f582faba6d6b6014526151f5f67e7abe970db055967ee9eb2f5e5a1221597ed",
+    "01": "0xdc35057734396cb913ec39154d82b33686e192b91ae35f9ae721309174ce8b6c",
+    "02": "0xca1cefd7b822acdd176c14f39b199341112fbea1d73f9019b93ad44f956d354b",
+    "03": "0x1957eb306c68f6e1d7fa83be53b1036880f8c2dddaf8f14c7368a97ced2e5cfb",
+    "04": "0x0334079b8d38d838de5861706f9ccc9c86653482615dc425cc36954ced704b4f",
+    "05": "0xcf51ba5b0c5da87b183a6b0c68b51d891d35092ab9aa53465590092c284a9b96"
+  },
+  "constants": {
+    "SCENE_GRAPH_DOMAIN_SEP_LEN": 23,
+    "SCENE_GRAPH_DOMAIN_SEP_HEX": "564942454c4f4f4d5f5343454e455f47524150485f5631"
+  },
+  "vectors": {
+    "V-H-GLTF": [
+      9205060773577721459,
+      -4215767038325158175,
+      -4751299288142316067,
+      2898699797620362005
+    ],
+    "V-H-PNG": [
+      6551781105158545445,
+      -5444096020838188502,
+      -6831990385758809603,
+      5288232882814926772
+    ]
+  },
+  "sample": {
+    "byte_len": {
+      "gltf": 396,
+      "png": 67
+    },
+    "sha256": {
+      "gltf": "0x7fbef200c8fb8673c57e9636f8d40ee1be0ffe788cb5fddd283a401ba3a88b15",
+      "png": "0x5aec9a33cb176025b472af835ad27a2aa12fe4f10bf651fd496393c9e5b93fb4"
+    }
+  }
+}

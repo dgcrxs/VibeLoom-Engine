@@ -164,8 +164,8 @@ D3="$BASE/sv2"; mkdir -p "$D3"; $V --world "$D3" init --schema-version 2 >/dev/n
 eq "sv=2 加 P3 节点 → ERR_SCHEMA_VERSION_UNSUPPORTED" "ERR_SCHEMA_VERSION_UNSUPPORTED" \
    "$(code --world "$D3" node add --type camera --params x=0 --params y=0 --params z=0 --params tx=1 --params ty=0 --params tz=0 --params far=10 --params half_span=1)"
 D5="$BASE/sv5"; mkdir -p "$D5"
-eq "init --schema-version 5 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" \
-   "$(OUT=$($V --world "$D5" init --schema-version 5 2>/dev/null); EC=$?; printf '%s,%s' "$EC" "$(printf '%s' "$OUT" | jget "d['code']")")"
+eq "init --schema-version 6 → ERR_SCHEMA_INVALID (exit 2)" "2,ERR_SCHEMA_INVALID" \
+   "$(OUT=$($V --world "$D5" init --schema-version 6 2>/dev/null); EC=$?; printf '%s,%s' "$EC" "$(printf '%s' "$OUT" | jget "d['code']")")"
 
 echo "########## 静态门禁（docs/55 §3.3） ##########"
 if bash "$ROOT/scripts/check_p2_determinism.sh" >/dev/null 2>&1; then ok "check_p2_determinism.sh 通过"; else no "check_p2_determinism.sh 失败"; fi

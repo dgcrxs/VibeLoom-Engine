@@ -160,14 +160,14 @@ fn t_p2_03_sv1_rejects_p2_node_add() {
     );
 }
 
-/// T-P2-04（F5 口径：支持集 {1,2,3,4}，docs/72 C-2/C-3）：`schema_version ∉ {1,2,3,4}` 的
+/// T-P2-04（F6 口径：支持集 {1,2,3,4,5}，docs/81 C-10/C-11）：`schema_version ∉ {1,2,3,4,5}` 的
 /// world.bin / 快照 payload → ERR_SCHEMA_VERSION_UNSUPPORTED。
 #[test]
 fn t_p2_04_load_rejects_unsupported_schema_version() {
-    // 构造 sv=5 的 payload 并写入 world.bin（负向边界 4→5 已登记）
+    // 构造 sv=6 的 payload 并写入 world.bin（负向边界 5→6 已登记）
     let mut w = World::new(2, 0);
     let mut payload = w.to_payload(SnapshotId::new("s1-x"));
-    payload.schema_version = vibeloom_world::LeU32::new(5);
+    payload.schema_version = vibeloom_world::LeU32::new(6);
     // 重新计算 hash，使版本越界成为唯一问题
     let body = postcard::to_allocvec(&payload).unwrap();
     let dir = std::env::temp_dir().join(format!("vloom_p2_gate_sv4_{}", std::process::id()));
